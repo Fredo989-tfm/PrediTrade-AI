@@ -4,6 +4,7 @@ import extra_streamlit_components as stx
 from datetime import datetime, timedelta
 import plotly.graph_objects as go, hmac
 import time
+import bcrypt
 cookie_manager = stx.CookieManager()
 APP_VERSION="5.0.0"
 import sqlite3
@@ -637,6 +638,9 @@ def init_db():
             """)
 
 
+TRIAL_DAYS = 3  # Essai Premium gratuit offert à l'inscription
+
+
 def create_user(email, password):
     email = email.strip().lower()
 
@@ -644,6 +648,7 @@ def create_user(email, password):
         return False, "Email et mot de passe obligatoires."
 
     password_hash = hash_password(password)
+    trial_until = (datetime.now() + timedelta(days=TRIAL_DAYS)).isoformat()
 
     try:
         with get_db_connection() as conn:
@@ -658,7 +663,7 @@ def create_user(email, password):
                         email,
                         password_hash,
                         False,
-                        None,
+                        trial_until,
                         datetime.now().isoformat()
                     )
                 )
@@ -677,7 +682,6 @@ def create_user(email, password):
 
 def authenticate_user(email, password):
     email = email.strip().lower()
-    password_hash = hash_password(password)
 
     with get_db_connection() as conn:
         with conn.cursor() as cur:
@@ -694,8 +698,21 @@ def authenticate_user(email, password):
     if not user:
         return None
 
-    if not hmac.compare_digest(user[1], password_hash):
+    valide, a_migrer = verify_password(password, user[1])
+    if not valide:
         return None
+
+    if a_migrer:
+        # Migration transparente de l'ancien hachage SHA-256 vers bcrypt
+        try:
+            with get_db_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "UPDATE users SET password_hash = %s WHERE email = %s",
+                        (hash_password(password), email)
+                    )
+        except Exception as e:
+            print(f"Migration du mot de passe impossible : {e}")
 
     return {
         "email": user[0],
@@ -793,7 +810,26 @@ def firebase_request(function_name, data):
         return {"success": False, "error": str(e)}
 
 def hash_password(pw):
+    """Hache un mot de passe avec bcrypt (sel aléatoire inclus)."""
+    return bcrypt.hashpw(str(pw).encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+
+
+def hash_password_legacy(pw):
+    """Ancien hachage SHA-256 sans sel, conservé uniquement pour migrer les comptes existants."""
     return hashlib.sha256(str(pw).encode()).hexdigest()
+
+
+def verify_password(pw, stored_hash):
+    """Vérifie un mot de passe. Retourne (valide, doit_etre_rehache)."""
+    if not stored_hash:
+        return False, False
+    if stored_hash.startswith(("$2a$", "$2b$", "$2y$")):
+        try:
+            return bcrypt.checkpw(str(pw).encode("utf-8"), stored_hash.encode("utf-8")), False
+        except ValueError:
+            return False, False
+    valide = hmac.compare_digest(stored_hash, hash_password_legacy(pw))
+    return valide, valide
 
 import smtplib
 import secrets
@@ -3717,6 +3753,12 @@ for k, v in [("logged_in", False),("is_premium", False),("user_email", ""),("cas
 
 initialiser_notifications()
 
+AVERTISSEMENT_LEGAL = (
+    "⚠️ PrediTrade AI fournit des analyses probabilistes à titre informatif. "
+    "Elles ne constituent pas un conseil financier personnalisé et ne garantissent "
+    "aucun rendement. Investir comporte un risque de perte en capital."
+)
+
 ASSETS = {
     "Crypto": {"Bitcoin (BTC)": "BTC","Ethereum (ETH)": "ETH","Solana (SOL)": "SOL","BNB": "BNB","XRP": "XRP","Cardano (ADA)": "ADA","Dogecoin (DOGE)": "DOGE"},
     "Forex": {"EUR/USD": "EURUSD","GBP/USD": "GBPUSD","USD/JPY": "USDJPY","USD/CHF": "USDCHF","AUD/USD": "AUDUSD","USD/CAD": "USDCAD"},
@@ -3941,7 +3983,7 @@ if not st.session_state.get("logged_in", False):
                 succes, message = create_user(email, password)
 
                 if succes:
-                    utilisateur = {
+                    utilisateur = get_user(email) or {
                         "email": email,
                         "premium": False,
                         "trial_until": None
@@ -3973,6 +4015,7 @@ if not st.session_state.get("logged_in", False):
         "🔐 La connexion nécessite la validation d'un code "
         "envoyé par e-mail."
     )
+    st.caption(AVERTISSEMENT_LEGAL)
     st.stop()
 
 
@@ -4455,6 +4498,7 @@ menu = st.sidebar.radio(
 )
 
 st.sidebar.markdown("---")
+st.sidebar.caption(AVERTISSEMENT_LEGAL)
 
 st.sidebar.markdown(
     """

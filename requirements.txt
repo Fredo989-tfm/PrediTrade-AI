@@ -11,3 +11,4 @@ python-binance
 psycopg[binary]
 extra-streamlit-components
 
+bcrypt
