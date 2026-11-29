@@ -757,6 +757,17 @@ def get_user(email):
     }
 
 
+def update_password(email, password):
+    """Remplace le mot de passe d'un utilisateur (haché avec bcrypt)."""
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE users SET password_hash = %s WHERE email = %s",
+                (hash_password(password), email.strip().lower())
+            )
+            return cur.rowcount == 1
+
+
 def set_user_premium(email, premium=True):
     with get_db_connection() as conn:
         with conn.cursor() as cur:
@@ -911,6 +922,18 @@ def demarrer_verification(email, utilisateur, action="login"):
     st.session_state["otp_en_attente"] = True
 
     return True, "Code envoyé à votre adresse e-mail."
+
+
+def demarrer_verification_factice(email, action="reset"):
+    """Affiche l'écran de code sans rien envoyer, pour ne pas révéler
+    si une adresse possède un compte. Aucun code ne pourra être validé."""
+    st.session_state["otp_email"] = email.strip().lower()
+    st.session_state["otp_hash"] = secrets.token_hex(32)
+    st.session_state["otp_expiration"] = datetime.now() + timedelta(minutes=10)
+    st.session_state["otp_tentatives"] = 0
+    st.session_state["otp_utilisateur"] = None
+    st.session_state["otp_action"] = action
+    st.session_state["otp_en_attente"] = True
 
 
 def trial_active():
@@ -3882,6 +3905,49 @@ if not st.session_state.get("logged_in", False):
     st.title("📈 PrediTrade AI")
     st.caption("Ton assistant intelligent pour étudier les marchés.")
 
+    # ÉCRAN DE NOUVEAU MOT DE PASSE (après validation du code de réinitialisation)
+    if st.session_state.get("reset_autorise_email"):
+        st.subheader("🔁 Choisis un nouveau mot de passe")
+        limite = st.session_state.get("reset_autorise_jusqua")
+
+        if not limite or datetime.now() > limite:
+            st.session_state.pop("reset_autorise_email", None)
+            st.session_state.pop("reset_autorise_jusqua", None)
+            st.error("Le délai est dépassé. Recommence la réinitialisation.")
+        else:
+            nouveau = st.text_input("🔒 Nouveau mot de passe", type="password", key="reset_pw")
+            confirmation = st.text_input("🔒 Confirmer le mot de passe", type="password", key="reset_pw2")
+            st.caption("Le mot de passe doit contenir au minimum 6 caractères.")
+
+            if st.button("💾 Enregistrer le nouveau mot de passe", type="primary", use_container_width=True):
+                if len(nouveau) < 6:
+                    st.error("Le mot de passe doit contenir au moins 6 caractères.")
+                elif nouveau != confirmation:
+                    st.error("Les deux mots de passe ne correspondent pas.")
+                else:
+                    try:
+                        ok = update_password(st.session_state["reset_autorise_email"], nouveau)
+                    except Exception as e:
+                        print(f"Erreur réinitialisation : {e}")
+                        ok = False
+                    if ok:
+                        st.session_state.pop("reset_autorise_email", None)
+                        st.session_state.pop("reset_autorise_jusqua", None)
+                        st.session_state["reset_succes"] = True
+                        st.rerun()
+                    else:
+                        st.error("Impossible d'enregistrer le mot de passe. Réessaie.")
+
+        if st.button("↩️ Annuler", use_container_width=True):
+            st.session_state.pop("reset_autorise_email", None)
+            st.session_state.pop("reset_autorise_jusqua", None)
+            st.rerun()
+
+        st.stop()
+
+    if st.session_state.pop("reset_succes", False):
+        st.success("✅ Mot de passe modifié. Tu peux te connecter avec ton nouveau mot de passe.")
+
     # ÉCRAN DE VÉRIFICATION PAR CODE
     if st.session_state.get("otp_en_attente", False):
         st.subheader("🔐 Vérification de sécurité")
@@ -3947,6 +4013,16 @@ if not st.session_state.get("logged_in", False):
                             "Session de vérification invalide. "
                             "Recommence la connexion."
                         )
+                    elif st.session_state.get("otp_action") == "reset":
+                        # Code valide : autoriser le choix d'un nouveau mot de passe
+                        for cle in ("otp_en_attente", "otp_hash", "otp_expiration",
+                                    "otp_tentatives", "otp_utilisateur", "otp_action"):
+                            st.session_state.pop(cle, None)
+                        st.session_state["reset_autorise_email"] = utilisateur["email"]
+                        st.session_state["reset_autorise_jusqua"] = (
+                            datetime.now() + timedelta(minutes=10)
+                        )
+                        st.rerun()
                     else:
                         # Invalidation immédiate du code
                         st.session_state["otp_en_attente"] = False
@@ -3998,7 +4074,7 @@ if not st.session_state.get("logged_in", False):
     # ÉCRAN NORMAL : CONNEXION OU INSCRIPTION
     mode_auth = st.radio(
         "Accès",
-        ["🔑 Connexion", "📝 Créer un compte"],
+        ["🔑 Connexion", "📝 Créer un compte", "🔁 Mot de passe oublié"],
         horizontal=True
     )
     st.divider()
@@ -4043,6 +4119,36 @@ if not st.session_state.get("logged_in", False):
                         st.error(message)
                 else:
                     st.error("Email ou mot de passe incorrect.")
+
+    elif mode_auth == "🔁 Mot de passe oublié":
+        st.subheader("🔁 Réinitialiser ton mot de passe")
+        st.caption("Saisis l'adresse de ton compte : tu recevras un code de vérification.")
+
+        email = st.text_input(
+            "📧 Email",
+            placeholder="exemple@email.com",
+            key="reset_email"
+        )
+
+        if st.button("📨 Recevoir un code", type="primary", use_container_width=True):
+            email = email.strip().lower()
+            if "@" not in email or "." not in email:
+                st.error("Adresse e-mail invalide.")
+            else:
+                try:
+                    utilisateur = get_user(email)
+                except Exception as e:
+                    print(f"Erreur recherche utilisateur : {e}")
+                    utilisateur = None
+
+                if utilisateur:
+                    succes, message = demarrer_verification(email, utilisateur, "reset")
+                    if not succes:
+                        st.error(message)
+                        st.stop()
+                else:
+                    demarrer_verification_factice(email, "reset")
+                st.rerun()
 
     else:
         st.subheader("📝 Créer ton compte")
