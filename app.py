@@ -636,6 +636,17 @@ def init_db():
                     created_at TEXT NOT NULL
                 )
             """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS payments (
+                    reference TEXT PRIMARY KEY,
+                    external_reference TEXT NOT NULL,
+                    email TEXT NOT NULL,
+                    amount TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'PENDING',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
 
 
 TRIAL_DAYS = 3  # Essai Premium gratuit offert à l'inscription
@@ -3528,6 +3539,98 @@ try:
     if CAMPAY_USERNAME and CAMPAY_PASSWORD: campay=CamPayClient({"app_username":CAMPAY_USERNAME,"app_password":CAMPAY_PASSWORD,"environment":CAMPAY_ENV}); CAMPAY_OK=True
     else: campay=None; CAMPAY_OK=False
 except: campay=None; CAMPAY_OK=False; CAMPAY_ENV="DEV"
+
+# ============================================================
+# PAIEMENTS CAMPAY — SUIVI DES TRANSACTIONS
+# ============================================================
+try:
+    PREMIUM_PRICE_XAF = str(st.secrets.get("PREMIUM_PRICE_XAF", "25")).strip()
+except Exception:
+    PREMIUM_PRICE_XAF = "25"
+
+CAMPAY_STATUTS_REUSSIS = ("SUCCESSFUL", "SUCCESS", "COMPLETED")
+CAMPAY_STATUTS_ECHEC = ("FAILED", "CANCELLED", "EXPIRED")
+
+
+def enregistrer_paiement(reference, external_reference, email, montant):
+    maintenant = datetime.now().isoformat()
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO payments
+                (reference, external_reference, email, amount, status, created_at, updated_at)
+                VALUES (%s, %s, %s, %s, 'PENDING', %s, %s)
+                ON CONFLICT (reference) DO NOTHING
+                """,
+                (reference, external_reference, email.strip().lower(), str(montant), maintenant, maintenant)
+            )
+
+
+def paiements_en_attente(email):
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT reference, amount, created_at FROM payments
+                WHERE email = %s AND status = 'PENDING'
+                ORDER BY created_at DESC
+                """,
+                (email.strip().lower(),)
+            )
+            return cur.fetchall()
+
+
+def mettre_a_jour_paiement(reference, statut):
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE payments SET status = %s, updated_at = %s WHERE reference = %s",
+                (statut, datetime.now().isoformat(), reference)
+            )
+
+
+def verifier_paiement(reference, email):
+    """Interroge CamPay et active le Premium si le paiement est confirmé.
+
+    Retourne le statut CamPay normalisé : SUCCESSFUL, FAILED ou PENDING.
+    """
+    if not campay:
+        return "PENDING"
+    try:
+        res = campay.get_transaction_status({"reference": reference})
+    except Exception as e:
+        print(f"Erreur statut CamPay {reference} : {e}")
+        return "PENDING"
+
+    statut = str(res.get("status", "")).upper() if isinstance(res, dict) else ""
+
+    if statut in CAMPAY_STATUTS_REUSSIS:
+        mettre_a_jour_paiement(reference, "SUCCESSFUL")
+        set_user_premium(email, True)
+        if st.session_state.get("user_email", "").strip().lower() == email.strip().lower():
+            st.session_state.is_premium = True
+        return "SUCCESSFUL"
+
+    if statut in CAMPAY_STATUTS_ECHEC:
+        mettre_a_jour_paiement(reference, "FAILED")
+        return "FAILED"
+
+    return "PENDING"
+
+
+def verifier_paiements_en_attente(email):
+    """Vérifie tous les paiements encore en attente d'un utilisateur."""
+    if not email or not campay:
+        return False
+    premium_active = False
+    try:
+        for reference, _montant, _date in paiements_en_attente(email):
+            if verifier_paiement(reference, email) == "SUCCESSFUL":
+                premium_active = True
+    except Exception as e:
+        print(f"Erreur vérification des paiements : {e}")
+    return premium_active
 def scanner_notifications_complet():
     initialiser_notifications()
     pref = st.session_state.notification_preferences
@@ -4032,11 +4135,15 @@ with st.sidebar:
        st.session_state.user_email = ""
        st.session_state.is_premium = False
        st.session_state.trial_until = None
+       st.session_state.pop("paiements_verifies", None)
        st.session_state.show_landing = True
        st.session_state.show_login = True
        st.rerun()
     st.divider()
     actualiser_statut_premium()
+    if not st.session_state.get("paiements_verifies"):
+        st.session_state.paiements_verifies = True
+        verifier_paiements_en_attente(st.session_state.get("user_email", ""))
     if trial_active():
         sec=max(0,int((st.session_state.trial_until-datetime.now()).total_seconds())); jours=sec//86400; heures=(sec//3600)%24
         st.info(f"🚀 Essai Premium : {jours}j — {heures}h restantes")
@@ -9129,18 +9236,85 @@ elif menu == "🔔 Notifications":
                 "Aucun historique de notification."
 )
 elif menu=="⚙️ Paiement":
-    st.title("⚙️ Paiement Premium"); montant="25"; numero=st.text_input("Numéro CamPay",placeholder="2376XXXXXXXX")
-    if st.button(f"Payer {montant} XAF",type="primary",use_container_width=True):
-        num=numero.strip()
-        if not num.startswith("237") or len(num)!=12: st.error("Numéro invalide")
+    st.title("⚙️ Paiement Premium")
+    email_courant = st.session_state.get("user_email", "")
+
+    if not CAMPAY_OK:
+        st.error("Le paiement est momentanément indisponible. Réessaie plus tard.")
+    else:
+        # Paiements déjà lancés et pas encore confirmés
+        try:
+            en_attente = paiements_en_attente(email_courant)
+        except Exception:
+            en_attente = []
+
+        if en_attente:
+            st.info(
+                "📱 Un paiement est en attente. Valide-le sur ton téléphone "
+                "(composer le code reçu ou confirmer la notification), puis clique sur Vérifier."
+            )
+            if st.button("🔄 Vérifier mon paiement", type="primary", use_container_width=True):
+                with st.spinner("Vérification auprès de CamPay..."):
+                    if verifier_paiements_en_attente(email_courant):
+                        st.success("✅ Paiement confirmé ! Ton compte est maintenant Premium.")
+                        st.balloons()
+                    else:
+                        restants = paiements_en_attente(email_courant)
+                        if restants:
+                            st.warning("⏳ Paiement toujours en attente de confirmation.")
+                        else:
+                            st.error("❌ Le paiement a échoué ou a été annulé. Tu peux réessayer.")
+            st.divider()
+
+        if st.session_state.get("is_premium") and not trial_active():
+            st.success("✅ Ton compte est déjà Premium.")
         else:
-            try:
-                import uuid; ext="PREDITRADE-"+str(uuid.uuid4())[:8].upper()
-                with st.spinner("Envoi..."): res=campay.initCollect({"amount":montant,"currency":"XAF","from":num,"description":"Premium","external_reference":ext})
-                st.json(res); stat=str(res.get("status","PENDING")).upper() if isinstance(res,dict) else "PENDING"
-                if stat in ["SUCCESS","SUCCESSFUL","COMPLETED"]: st.success("✅ Paiement confirmé!"); st.session_state.is_premium=True; u=load_users(); u[st.session_state.user_email]["premium"]=True; save_users(u); st.balloons()
-                else: st.warning(f"Statut: {stat}")
-            except Exception as e: st.error(f"{e}")
+            st.write(f"Abonnement Premium : **{PREMIUM_PRICE_XAF} XAF**")
+            numero = st.text_input("Numéro Mobile Money (MTN ou Orange)", placeholder="2376XXXXXXXX")
+            if st.button(f"Payer {PREMIUM_PRICE_XAF} XAF", use_container_width=True):
+                num = numero.strip().replace(" ", "").lstrip("+")
+                if not num.startswith("237") or len(num) != 12 or not num.isdigit():
+                    st.error("Numéro invalide. Format attendu : 2376XXXXXXXX")
+                else:
+                    import uuid
+                    ext = "PREDITRADE-" + str(uuid.uuid4())[:8].upper()
+                    try:
+                        with st.spinner("Envoi de la demande de paiement..."):
+                            res = campay.initCollect({
+                                "amount": PREMIUM_PRICE_XAF,
+                                "currency": "XAF",
+                                "from": num,
+                                "description": "PrediTrade AI Premium",
+                                "external_reference": ext
+                            })
+                        reference = res.get("reference") if isinstance(res, dict) else None
+                        if not reference:
+                            message = res.get("message", "Erreur inconnue") if isinstance(res, dict) else "Erreur inconnue"
+                            st.error(f"❌ Paiement refusé : {message}")
+                        else:
+                            enregistrer_paiement(reference, ext, email_courant, PREMIUM_PRICE_XAF)
+                            st.info("📱 Confirme le paiement sur ton téléphone. Vérification automatique pendant 1 minute...")
+                            statut = "PENDING"
+                            barre = st.progress(0)
+                            for i in range(12):
+                                time.sleep(5)
+                                statut = verifier_paiement(reference, email_courant)
+                                barre.progress((i + 1) / 12)
+                                if statut != "PENDING":
+                                    break
+                            if statut == "SUCCESSFUL":
+                                st.success("✅ Paiement confirmé ! Ton compte est maintenant Premium.")
+                                st.balloons()
+                            elif statut == "FAILED":
+                                st.error("❌ Le paiement a échoué ou a été annulé.")
+                            else:
+                                st.warning(
+                                    "⏳ Pas encore de confirmation. Si tu as validé sur ton téléphone, "
+                                    "reviens sur cette page et clique sur « Vérifier mon paiement »."
+                                )
+                    except Exception as e:
+                        print(f"Erreur paiement CamPay : {e}")
+                        st.error("Une erreur est survenue pendant le paiement. Réessaie dans un instant.")
 elif menu=="🔗 Connexions aux plateformes":
     st.title("🔗 Connexions aux plateformes")
     st.caption("Connectez votre compte de trading à PrediTrade AI en toute sécurité.")
