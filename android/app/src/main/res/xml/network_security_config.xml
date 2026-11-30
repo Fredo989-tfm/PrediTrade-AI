@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HTTP non chiffré autorisé uniquement pour le serveur de dev du réseau local.
+     En production, l'application doit pointer vers une adresse https://. -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.1.21</domain>
+    </domain-config>
+</network-security-config>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PrediTrade AI</string>
+    <string name="canal_alertes" translatable="false">alertes_marche</string>
+    <string name="canal_alertes_nom">Alertes de marché</string>
+    <string name="canal_alertes_description">Signaux urgents et importants détectés par PrediTrade AI</string>
+</resources>

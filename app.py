@@ -675,6 +675,14 @@ def init_db():
                 )
             """)
             cur.execute("""
+                CREATE TABLE IF NOT EXISTS push_tokens (
+                    token TEXT PRIMARY KEY,
+                    email TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            cur.execute("""
                 CREATE TABLE IF NOT EXISTS user_state (
                     email TEXT NOT NULL,
                     cle TEXT NOT NULL,
@@ -1349,6 +1357,84 @@ def synchroniser_etat_utilisateur(email):
             print(f"Erreur sauvegarde de {cle} : {e}")
 
 
+# ============================================================
+# NOTIFICATIONS PUSH (application Android, Firebase Cloud Messaging)
+# ============================================================
+@st.cache_resource(show_spinner=False)
+def _firebase_app():
+    """Initialise Firebase Admin avec le secret [firebase_service_account]. None si absent."""
+    try:
+        import firebase_admin
+        from firebase_admin import credentials
+        compte = st.secrets.get("firebase_service_account")
+        if not compte:
+            return None
+        compte = dict(compte)
+        if "private_key" in compte:
+            compte["private_key"] = compte["private_key"].replace("\\n", "\n")
+        try:
+            return firebase_admin.get_app("preditrade")
+        except ValueError:
+            return firebase_admin.initialize_app(credentials.Certificate(compte), name="preditrade")
+    except Exception as e:
+        print(f"Firebase non configuré : {e}")
+        return None
+
+
+def enregistrer_jeton_push(email, token):
+    maintenant = datetime.now().isoformat()
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO push_tokens (token, email, created_at, updated_at) VALUES (%s, %s, %s, %s)
+                ON CONFLICT (token) DO UPDATE SET email = EXCLUDED.email, updated_at = EXCLUDED.updated_at
+                """,
+                (token, email.strip().lower(), maintenant, maintenant)
+            )
+
+
+def supprimer_jeton_push(token):
+    if not token:
+        return
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM push_tokens WHERE token = %s", (token,))
+
+
+def envoyer_push(email, titre, message):
+    """Envoie une notification à tous les téléphones de l'utilisateur. Retourne le nombre d'envois réussis."""
+    app_firebase = _firebase_app()
+    if not app_firebase or not email:
+        return 0
+    try:
+        from firebase_admin import messaging
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT token FROM push_tokens WHERE email = %s", (email.strip().lower(),))
+                jetons = [ligne[0] for ligne in cur.fetchall()]
+        if not jetons:
+            return 0
+        reponse = messaging.send_each_for_multicast(
+            messaging.MulticastMessage(
+                tokens=jetons,
+                notification=messaging.Notification(title=titre, body=message),
+                android=messaging.AndroidConfig(priority="high"),
+            ),
+            app=app_firebase,
+        )
+        # Les jetons des applications désinstallées sont retirés
+        for jeton, resultat in zip(jetons, reponse.responses):
+            if not resultat.success and isinstance(
+                resultat.exception, (messaging.UnregisteredError, messaging.SenderIdMismatchError)
+            ):
+                supprimer_jeton_push(jeton)
+        return reponse.success_count
+    except Exception as e:
+        print(f"Erreur envoi push : {e}")
+        return 0
+
+
 def demarrer_verification_factice(email, action="reset"):
     """Affiche l'écran de code sans rien envoyer, pour ne pas révéler
     si une adresse possède un compte. Aucun code ne pourra être validé."""
@@ -1577,6 +1663,14 @@ def ajouter_notification(
     }
 
     notifications.append(n)
+
+    # Notification sur le téléphone pour les alertes urgentes et importantes
+    if niveau in ("🔴 URGENTE", "🟠 IMPORTANTE"):
+        envoyer_push(
+            st.session_state.get("user_email", ""),
+            f"{niveau} · {actif}",
+            f"{signal} · PrediScore {score}/100 · Confiance {confiance}",
+        )
 
     # Maximum 50 notifications
     if len(notifications) > 50:
@@ -4318,6 +4412,14 @@ ASSETS = {
     "ETF": {"SPDR S&P 500 ETF": "SPY","Invesco QQQ": "QQQ","iShares Core S&P 500": "IVV"}
 }
 
+# Jeton de notification transmis par l'application Android (?fcm_token=...)
+try:
+    _jeton_push = st.query_params.get("fcm_token")
+except Exception:
+    _jeton_push = None
+if _jeton_push and 20 <= len(_jeton_push) <= 4096:
+    st.session_state.fcm_token = _jeton_push
+
 # Restauration de la session à partir du cookie (après un rafraîchissement)
 if not st.session_state.get("logged_in", False) and not st.session_state.get("session_restauree_essai"):
     try:
@@ -4699,6 +4801,11 @@ with st.sidebar:
        except Exception:
            pass
        st.session_state.pop("session_token", None)
+       try:
+           supprimer_jeton_push(st.session_state.get("fcm_token"))
+       except Exception:
+           pass
+       st.session_state.pop("fcm_token_pour", None)
        st.session_state.pop("donnees_chargees_pour", None)
        st.session_state.pop("is_admin", None)
        st.session_state.pop("premium_until", None)
@@ -4731,6 +4838,12 @@ with st.sidebar:
             print(f"Erreur chargement des données : {e}")
     else:
         synchroniser_etat_utilisateur(st.session_state.get("user_email", ""))
+    if st.session_state.get("fcm_token") and st.session_state.get("fcm_token_pour") != st.session_state.get("user_email"):
+        try:
+            enregistrer_jeton_push(st.session_state.get("user_email", ""), st.session_state.fcm_token)
+            st.session_state.fcm_token_pour = st.session_state.get("user_email")
+        except Exception as e:
+            print(f"Erreur enregistrement du jeton push : {e}")
     if not st.session_state.get("session_token"):
         try:
             _jeton = creer_session_persistante(st.session_state.get("user_email", ""))
@@ -10270,6 +10383,15 @@ if menu == "🛠️ Administration" and st.session_state.get("is_admin"):
             if a2.button("➖ Retirer le Premium", use_container_width=True):
                 retirer_premium(cible)
                 st.success(f"Premium retiré pour {cible}.")
+            if a1.button("📲 Envoyer une notification de test", use_container_width=True):
+                if not _firebase_app():
+                    st.error("Firebase n'est pas configuré : ajoute [firebase_service_account] dans les secrets.")
+                else:
+                    envoyes = envoyer_push(cible, "PrediTrade AI", "Notification de test : tout fonctionne ✅")
+                    if envoyes:
+                        st.success(f"Notification envoyée sur {envoyes} appareil(s).")
+                    else:
+                        st.warning("Aucun appareil enregistré pour cet utilisateur (il doit se connecter depuis l'application Android).")
             est_cible_admin = next((bool(u[4]) for u in utilisateurs if u[0] == cible), False)
             if a2.button("Retirer les droits admin" if est_cible_admin else "Donner les droits admin", use_container_width=True):
                 with get_db_connection() as conn:

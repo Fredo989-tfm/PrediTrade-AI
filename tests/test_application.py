@@ -48,3 +48,25 @@ def test_pages_connecte():
     for page in PAGES:
         at.sidebar.radio[0].set_value(page).run()
         assert not at.exception, f"Erreur sur la page {page} : {at.exception[0].value}"
+
+
+def test_jeton_push_enregistre_puis_supprime_a_la_deconnexion():
+    import psycopg
+    jeton = "jeton-de-test-" + "x" * 40
+    at = _app()
+    at.query_params["fcm_token"] = jeton
+    at.run()
+    with psycopg.connect(URL) as conn:
+        conn.execute(
+            "INSERT INTO users (email, password_hash, premium, created_at) "
+            "VALUES ('push@preditrade.local', 'x', false, 'now') ON CONFLICT (email) DO NOTHING"
+        )
+    at.session_state["logged_in"] = True
+    at.session_state["user_email"] = "push@preditrade.local"
+    at.run()
+    with psycopg.connect(URL) as conn:
+        assert conn.execute("SELECT email FROM push_tokens WHERE token = %s", (jeton,)).fetchone() == (
+            "push@preditrade.local",)
+    [b for b in at.sidebar.button if "déconnecter" in b.label][0].click().run()
+    with psycopg.connect(URL) as conn:
+        assert conn.execute("SELECT count(*) FROM push_tokens WHERE token = %s", (jeton,)).fetchone()[0] == 0
