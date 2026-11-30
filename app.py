@@ -636,6 +636,15 @@ def init_db():
                     created_at TEXT NOT NULL
                 )
             """)
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_until TEXT")
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE")
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS app_settings (
+                    cle TEXT PRIMARY KEY,
+                    valeur TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS demo_accounts (
                     email TEXT PRIMARY KEY,
@@ -695,7 +704,143 @@ def init_db():
             """)
 
 
-TRIAL_DAYS = 3  # Essai Premium gratuit offert à l'inscription
+# ============================================================
+# RÉGLAGES MODIFIABLES DEPUIS LE BACK-OFFICE
+# ============================================================
+REGLAGES_DEFAUT = {
+    "premium_prix_xaf": "5000",          # Prix de l'abonnement Premium
+    "premium_duree_jours": "30",         # Durée d'un abonnement payé
+    "essai_jours": "3",                  # Essai Premium offert à l'inscription
+    "gratuit_analyses_par_jour": "3",    # Analyses IA par jour en version gratuite
+    "gratuit_assistant_ia": "1",         # Assistant IA accessible en gratuit (1 = oui)
+    "gratuit_scanner": "0",              # Scanner accessible en gratuit (1 = oui)
+}
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _lire_reglages_base():
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT cle, valeur FROM app_settings")
+            return dict(cur.fetchall())
+
+
+def reglage(cle):
+    """Valeur d'un réglage (base, sinon valeur par défaut)."""
+    try:
+        valeurs = _lire_reglages_base()
+    except Exception as e:
+        print(f"Erreur lecture des réglages : {e}")
+        valeurs = {}
+    return valeurs.get(cle, REGLAGES_DEFAUT[cle])
+
+
+def reglage_int(cle):
+    try:
+        return int(float(reglage(cle)))
+    except (TypeError, ValueError):
+        return int(REGLAGES_DEFAUT[cle])
+
+
+def reglage_bool(cle):
+    return str(reglage(cle)).strip().lower() in ("1", "true", "oui", "yes")
+
+
+def sauver_reglages(valeurs):
+    maintenant = datetime.now().isoformat()
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            for cle, valeur in valeurs.items():
+                if cle not in REGLAGES_DEFAUT:
+                    continue
+                cur.execute(
+                    """
+                    INSERT INTO app_settings (cle, valeur, updated_at) VALUES (%s, %s, %s)
+                    ON CONFLICT (cle) DO UPDATE SET valeur = EXCLUDED.valeur, updated_at = EXCLUDED.updated_at
+                    """,
+                    (cle, str(valeur), maintenant)
+                )
+    _lire_reglages_base.clear()
+
+
+def _date_ou_none(valeur):
+    if not valeur:
+        return None
+    if isinstance(valeur, datetime):
+        return valeur
+    try:
+        return datetime.fromisoformat(str(valeur))
+    except ValueError:
+        return None
+
+
+def premium_actif(utilisateur):
+    """Premium payé et non expiré. Un ancien Premium sans date reste actif."""
+    if not utilisateur or not utilisateur.get("premium"):
+        return False
+    fin = _date_ou_none(utilisateur.get("premium_until"))
+    return fin is None or fin > datetime.now()
+
+
+def prolonger_premium(email, jours):
+    """Ajoute des jours de Premium à partir d'aujourd'hui, ou de la fin de l'abonnement en cours."""
+    email = email.strip().lower()
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT premium, premium_until FROM users WHERE email = %s", (email,))
+            ligne = cur.fetchone()
+            if not ligne:
+                return None
+            fin_actuelle = _date_ou_none(ligne[1]) if ligne[0] else None
+            depart = max(datetime.now(), fin_actuelle) if fin_actuelle else datetime.now()
+            nouvelle_fin = depart + timedelta(days=int(jours))
+            cur.execute(
+                "UPDATE users SET premium = TRUE, premium_until = %s WHERE email = %s",
+                (nouvelle_fin.isoformat(), email)
+            )
+    return nouvelle_fin
+
+
+def retirer_premium(email):
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE users SET premium = FALSE, premium_until = NULL WHERE email = %s",
+                (email.strip().lower(),)
+            )
+
+
+def est_admin(email):
+    """Admin si l'e-mail est dans le secret ADMIN_EMAILS ou marqué admin en base."""
+    email = (email or "").strip().lower()
+    if not email:
+        return False
+    try:
+        admins = [e.strip().lower() for e in str(st.secrets.get("ADMIN_EMAILS", "")).split(",") if e.strip()]
+    except Exception:
+        admins = []
+    if email in admins:
+        return True
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT is_admin FROM users WHERE email = %s", (email,))
+                ligne = cur.fetchone()
+        return bool(ligne and ligne[0])
+    except Exception:
+        return False
+
+
+def analyses_du_jour(email):
+    debut = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT count(*) FROM analysis_history WHERE email = %s AND created_at >= %s",
+                (email.strip().lower(), debut)
+            )
+            return int(cur.fetchone()[0])
+
 
 
 def create_user(email, password):
@@ -705,7 +850,7 @@ def create_user(email, password):
         return False, "Email et mot de passe obligatoires."
 
     password_hash = hash_password(password)
-    trial_until = (datetime.now() + timedelta(days=TRIAL_DAYS)).isoformat()
+    trial_until = (datetime.now() + timedelta(days=reglage_int("essai_jours"))).isoformat()
 
     try:
         with get_db_connection() as conn:
@@ -785,7 +930,7 @@ def get_user(email):
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT email, premium, trial_until
+                SELECT email, premium, trial_until, premium_until
                 FROM users
                 WHERE email = %s
                 """,
@@ -799,7 +944,8 @@ def get_user(email):
     return {
         "email": user[0],
         "premium": bool(user[1]),
-        "trial_until": user[2]
+        "trial_until": user[2],
+        "premium_until": user[3]
     }
 
 
@@ -1227,9 +1373,9 @@ def actualiser_statut_premium():
         user = get_user(email)
 
         if user:
-            premium = user.get("premium", False)
+            st.session_state.premium_until = _date_ou_none(user.get("premium_until"))
 
-            if premium:
+            if premium_actif(user):
                 st.session_state.is_premium = True
                 return True
 
@@ -3822,7 +3968,7 @@ def gemini_client():
     except: return None
 
 def assistant_gemini(q,c):
-    if not st.session_state.is_premium: return "⚠️ Premium."
+    if not (st.session_state.is_premium or reglage_bool("gratuit_assistant_ia")): return "⚠️ Premium."
     cl=gemini_client()
     if cl is None: return "⚠️ Gemini non configuré."
     r=cl.models.generate_content(model="gemini-2.0-flash",contents=f"Tu es PrediTrade AI, expert trading. Français 5 phrases max.\nQuestion:{q}\nContexte:{c}"); return r.text
@@ -3838,10 +3984,6 @@ except: campay=None; CAMPAY_OK=False; CAMPAY_ENV="DEV"
 # ============================================================
 # PAIEMENTS CAMPAY — SUIVI DES TRANSACTIONS
 # ============================================================
-try:
-    PREMIUM_PRICE_XAF = str(st.secrets.get("PREMIUM_PRICE_XAF", "25")).strip()
-except Exception:
-    PREMIUM_PRICE_XAF = "25"
 
 CAMPAY_STATUTS_REUSSIS = ("SUCCESSFUL", "SUCCESS", "COMPLETED")
 CAMPAY_STATUTS_ECHEC = ("FAILED", "CANCELLED", "EXPIRED")
@@ -3902,9 +4044,10 @@ def verifier_paiement(reference, email):
 
     if statut in CAMPAY_STATUTS_REUSSIS:
         mettre_a_jour_paiement(reference, "SUCCESSFUL")
-        set_user_premium(email, True)
+        nouvelle_fin = prolonger_premium(email, reglage_int("premium_duree_jours"))
         if st.session_state.get("user_email", "").strip().lower() == email.strip().lower():
             st.session_state.is_premium = True
+            st.session_state.premium_until = nouvelle_fin
         return "SUCCESSFUL"
 
     if statut in CAMPAY_STATUTS_ECHEC:
@@ -4548,6 +4691,8 @@ with st.sidebar:
            pass
        st.session_state.pop("session_token", None)
        st.session_state.pop("donnees_chargees_pour", None)
+       st.session_state.pop("is_admin", None)
+       st.session_state.pop("premium_until", None)
        st.session_state.cash = CAPITAL_DEMO_INITIAL
        st.session_state.portfolio = {}
        st.session_state.operations = []
@@ -4571,6 +4716,7 @@ with st.sidebar:
                 st.session_state.get("user_email", "")
             )
             charger_etat_utilisateur(st.session_state.get("user_email", ""))
+            st.session_state.is_admin = est_admin(st.session_state.get("user_email", ""))
             st.session_state.donnees_chargees_pour = st.session_state.get("user_email")
         except Exception as e:
             print(f"Erreur chargement des données : {e}")
@@ -4593,7 +4739,9 @@ with st.sidebar:
     if trial_active():
         sec=max(0,int((st.session_state.trial_until-datetime.now()).total_seconds())); jours=sec//86400; heures=(sec//3600)%24
         st.info(f"🚀 Essai Premium : {jours}j — {heures}h restantes")
-    elif st.session_state.is_premium: st.success("⭐ Premium Actif")
+    elif st.session_state.is_premium:
+        _fin = st.session_state.get("premium_until")
+        st.success(f"⭐ Premium jusqu'au {_fin.strftime('%d/%m/%Y')}" if _fin else "⭐ Premium Actif")
     else: st.warning("🆓 Gratuit")
     st.metric("💰 Cash",f"${st.session_state.cash:,.2f}");st.metric("📈 Analyses",len(st.session_state.history)) 
 def analyser_multi_timeframe(symbole, categorie):
@@ -5045,7 +5193,7 @@ menu = st.sidebar.radio(
         "🔔 Alertes Pro",
         "⚙️ Paiement",
         "🔗 Connexions aux plateformes"
-    ],
+    ] + (["🛠️ Administration"] if st.session_state.get("is_admin") else []),
    key="main_menu_v512", 
    label_visibility="collapsed"
 )
@@ -5561,12 +5709,28 @@ if menu == "🧠 Analyse IA Pro":
         key="ia_asset"
     )
 
+    _limite_gratuite = None
+    if not st.session_state.get("is_premium"):
+        _limite_gratuite = reglage_int("gratuit_analyses_par_jour")
+        try:
+            _deja_faites = analyses_du_jour(st.session_state.get("user_email", ""))
+        except Exception:
+            _deja_faites = 0
+        st.caption(f"🆓 Version gratuite : {min(_deja_faites, _limite_gratuite)}/{_limite_gratuite} analyses utilisées aujourd'hui.")
+
     if st.button(
         "🚀 Lancer l'analyse",
         type="primary",
         use_container_width=True,
         key="launch_analysis"
     ):
+
+        if _limite_gratuite is not None and _deja_faites >= _limite_gratuite:
+            st.warning(
+                f"🔒 Tu as utilisé tes {_limite_gratuite} analyses gratuites du jour. "
+                "Reviens demain ou passe Premium pour des analyses illimitées."
+            )
+            st.stop()
 
         with st.spinner("🤖 PrediTrade AI analyse..."):
 
@@ -7543,6 +7707,10 @@ elif menu == "🔍 Scanner intelligent":
     import re
 
     st.title("🔍 Scanner intelligent")
+    if not (st.session_state.get("is_premium") or reglage_bool("gratuit_scanner")):
+        st.warning("🔒 Le scanner intelligent est réservé aux membres Premium.")
+        st.info("Passe Premium depuis la page « ⚙️ Paiement » pour y accéder.")
+        st.stop()
     st.caption(
         "Décrivez votre recherche en langage naturel. "
         "PrediTrade AI analyse les marchés et classe les opportunités."
@@ -9174,7 +9342,7 @@ elif menu=="📚 Historique":
 
 elif menu=="🤖 Assistant IA":
     st.title("🤖 Assistant IA")
-    if not st.session_state.is_premium: st.warning("🔒 Premium requis")
+    if not (st.session_state.is_premium or reglage_bool("gratuit_assistant_ia")): st.warning("🔒 Premium requis")
     else:
         q=st.text_area("Question")
         if st.button("Envoyer"):
@@ -9838,12 +10006,15 @@ elif menu=="⚙️ Paiement":
                             st.error("❌ Le paiement a échoué ou a été annulé. Tu peux réessayer.")
             st.divider()
 
-        if st.session_state.get("is_premium") and not trial_active():
-            st.success("✅ Ton compte est déjà Premium.")
-        else:
-            st.write(f"Abonnement Premium : **{PREMIUM_PRICE_XAF} XAF**")
+        prix_premium = str(reglage_int("premium_prix_xaf"))
+        duree_premium = reglage_int("premium_duree_jours")
+        fin_premium = st.session_state.get("premium_until")
+        if st.session_state.get("is_premium") and fin_premium and not trial_active():
+            st.success(f"✅ Premium actif jusqu'au {fin_premium.strftime('%d/%m/%Y')}. Un nouveau paiement prolonge l'abonnement.")
+        if True:
+            st.write(f"Abonnement Premium : **{prix_premium} XAF pour {duree_premium} jours**")
             numero = st.text_input("Numéro Mobile Money (MTN ou Orange)", placeholder="2376XXXXXXXX")
-            if st.button(f"Payer {PREMIUM_PRICE_XAF} XAF", use_container_width=True):
+            if st.button(f"Payer {prix_premium} XAF", use_container_width=True):
                 num = numero.strip().replace(" ", "").lstrip("+")
                 if not num.startswith("237") or len(num) != 12 or not num.isdigit():
                     st.error("Numéro invalide. Format attendu : 2376XXXXXXXX")
@@ -9853,7 +10024,7 @@ elif menu=="⚙️ Paiement":
                     try:
                         with st.spinner("Envoi de la demande de paiement..."):
                             res = campay.initCollect({
-                                "amount": PREMIUM_PRICE_XAF,
+                                "amount": prix_premium,
                                 "currency": "XAF",
                                 "from": num,
                                 "description": "PrediTrade AI Premium",
@@ -9864,7 +10035,7 @@ elif menu=="⚙️ Paiement":
                             message = res.get("message", "Erreur inconnue") if isinstance(res, dict) else "Erreur inconnue"
                             st.error(f"❌ Paiement refusé : {message}")
                         else:
-                            enregistrer_paiement(reference, ext, email_courant, PREMIUM_PRICE_XAF)
+                            enregistrer_paiement(reference, ext, email_courant, prix_premium)
                             st.info("📱 Confirme le paiement sur ton téléphone. Vérification automatique pendant 1 minute...")
                             statut = "PENDING"
                             barre = st.progress(0)
@@ -9952,6 +10123,97 @@ elif menu=="🔗 Connexions aux plateformes":
 
     with c2:
         st.info("⚫ OKX\n\nBientôt disponible")
+
+# ============================================================
+# 🛠️ BACK-OFFICE (administrateurs uniquement)
+# ============================================================
+if menu == "🛠️ Administration" and st.session_state.get("is_admin"):
+    st.title("🛠️ Administration")
+    onglet_reglages, onglet_users, onglet_paiements = st.tabs(["Réglages", "Utilisateurs", "Paiements"])
+
+    with onglet_reglages:
+        st.subheader("Abonnement et version gratuite")
+        with st.form("form_reglages"):
+            c1, c2 = st.columns(2)
+            prix = c1.number_input("Prix du Premium (XAF)", min_value=0, step=100, value=reglage_int("premium_prix_xaf"))
+            duree = c2.number_input("Durée du Premium (jours)", min_value=1, step=1, value=reglage_int("premium_duree_jours"))
+            essai = c1.number_input("Essai gratuit à l'inscription (jours)", min_value=0, step=1, value=reglage_int("essai_jours"))
+            analyses = c2.number_input("Analyses gratuites par jour", min_value=0, step=1, value=reglage_int("gratuit_analyses_par_jour"))
+            assistant = st.checkbox("Assistant IA accessible en version gratuite", value=reglage_bool("gratuit_assistant_ia"))
+            scanner = st.checkbox("Scanner accessible en version gratuite", value=reglage_bool("gratuit_scanner"))
+            if st.form_submit_button("💾 Enregistrer les réglages", type="primary"):
+                try:
+                    sauver_reglages({
+                        "premium_prix_xaf": int(prix), "premium_duree_jours": int(duree),
+                        "essai_jours": int(essai), "gratuit_analyses_par_jour": int(analyses),
+                        "gratuit_assistant_ia": "1" if assistant else "0",
+                        "gratuit_scanner": "1" if scanner else "0",
+                    })
+                    st.success("Réglages enregistrés. Ils s'appliquent immédiatement.")
+                except Exception as e:
+                    print(f"Erreur sauvegarde des réglages : {e}")
+                    st.error("Impossible d'enregistrer les réglages.")
+
+    with onglet_users:
+        st.subheader("Utilisateurs")
+        recherche = st.text_input("Rechercher un e-mail", key="admin_recherche").strip().lower()
+        try:
+            with get_db_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """SELECT email, premium, premium_until, trial_until, is_admin, created_at
+                           FROM users WHERE email LIKE %s ORDER BY created_at DESC LIMIT 200""",
+                        (f"%{recherche}%",)
+                    )
+                    utilisateurs = cur.fetchall()
+        except Exception as e:
+            print(f"Erreur liste utilisateurs : {e}")
+            utilisateurs = []
+
+        st.dataframe(pd.DataFrame([
+            {"E-mail": u[0],
+             "Premium": "Oui" if premium_actif({"premium": u[1], "premium_until": u[2]}) else "Non",
+             "Premium jusqu'au": (u[2] or "")[:10], "Essai jusqu'au": (u[3] or "")[:10],
+             "Admin": "Oui" if u[4] else "", "Inscrit le": (u[5] or "")[:10]}
+            for u in utilisateurs
+        ]), use_container_width=True, hide_index=True)
+
+        if utilisateurs:
+            st.markdown("**Modifier un compte**")
+            cible = st.selectbox("Utilisateur", [u[0] for u in utilisateurs], key="admin_cible")
+            a1, a2 = st.columns(2)
+            jours = a1.number_input("Jours de Premium à offrir", min_value=1, step=1,
+                                    value=reglage_int("premium_duree_jours"), key="admin_jours")
+            if a1.button("➕ Offrir du Premium", use_container_width=True):
+                fin = prolonger_premium(cible, jours)
+                st.success(f"Premium de {cible} prolongé jusqu'au {fin.strftime('%d/%m/%Y')}.")
+            if a2.button("➖ Retirer le Premium", use_container_width=True):
+                retirer_premium(cible)
+                st.success(f"Premium retiré pour {cible}.")
+            est_cible_admin = next((bool(u[4]) for u in utilisateurs if u[0] == cible), False)
+            if a2.button("Retirer les droits admin" if est_cible_admin else "Donner les droits admin", use_container_width=True):
+                with get_db_connection() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute("UPDATE users SET is_admin = %s WHERE email = %s", (not est_cible_admin, cible))
+                st.success("Droits mis à jour.")
+
+    with onglet_paiements:
+        st.subheader("Derniers paiements")
+        try:
+            with get_db_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """SELECT created_at, email, amount, status, reference
+                           FROM payments ORDER BY created_at DESC LIMIT 100"""
+                    )
+                    paiements = cur.fetchall()
+        except Exception:
+            paiements = []
+        if paiements:
+            st.dataframe(pd.DataFrame(paiements, columns=["Date", "E-mail", "Montant (XAF)", "Statut", "Référence"]),
+                         use_container_width=True, hide_index=True)
+        else:
+            st.info("Aucun paiement pour le moment.")
 
 # Enregistrement des alertes et préférences modifiées pendant ce rendu
 synchroniser_etat_utilisateur(st.session_state.get("user_email", ""))
