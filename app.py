@@ -637,6 +637,43 @@ def init_db():
                 )
             """)
             cur.execute("""
+                CREATE TABLE IF NOT EXISTS demo_accounts (
+                    email TEXT PRIMARY KEY,
+                    cash DOUBLE PRECISION NOT NULL,
+                    portfolio TEXT NOT NULL DEFAULT '{}',
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS demo_operations (
+                    id BIGSERIAL PRIMARY KEY,
+                    email TEXT NOT NULL,
+                    date TEXT NOT NULL,
+                    type TEXT NOT NULL,
+                    actif TEXT NOT NULL,
+                    quantite DOUBLE PRECISION NOT NULL,
+                    prix DOUBLE PRECISION NOT NULL,
+                    montant DOUBLE PRECISION NOT NULL,
+                    gain DOUBLE PRECISION
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS analysis_history (
+                    id BIGSERIAL PRIMARY KEY,
+                    email TEXT NOT NULL,
+                    data TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS sessions (
+                    token_hash TEXT PRIMARY KEY,
+                    email TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            cur.execute("""
                 CREATE TABLE IF NOT EXISTS payments (
                     reference TEXT PRIMARY KEY,
                     external_reference TEXT NOT NULL,
@@ -922,6 +959,177 @@ def demarrer_verification(email, utilisateur, action="login"):
     st.session_state["otp_en_attente"] = True
 
     return True, "Code envoyé à votre adresse e-mail."
+
+
+# ============================================================
+# SESSIONS PERSISTANTES (rester connecté après un rafraîchissement)
+# ============================================================
+SESSION_COOKIE = "pt_session"
+SESSION_DUREE_JOURS = 30
+
+
+def _hash_token(token):
+    return hashlib.sha256(str(token).encode()).hexdigest()
+
+
+def creer_session_persistante(email):
+    """Crée un jeton de session aléatoire ; seule son empreinte est stockée en base."""
+    token = secrets.token_urlsafe(32)
+    maintenant = datetime.now()
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM sessions WHERE expires_at < %s", (maintenant.isoformat(),))
+            cur.execute(
+                "INSERT INTO sessions (token_hash, email, expires_at, created_at) VALUES (%s, %s, %s, %s)",
+                (_hash_token(token), email.strip().lower(),
+                 (maintenant + timedelta(days=SESSION_DUREE_JOURS)).isoformat(), maintenant.isoformat())
+            )
+    return token
+
+
+def restaurer_session(token):
+    """Retourne l'utilisateur lié à un jeton valide, sinon None."""
+    if not token:
+        return None
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT u.email, u.premium, u.trial_until
+                FROM sessions s JOIN users u ON u.email = s.email
+                WHERE s.token_hash = %s AND s.expires_at > %s
+                """,
+                (_hash_token(token), datetime.now().isoformat())
+            )
+            ligne = cur.fetchone()
+    if not ligne:
+        return None
+    return {"email": ligne[0], "premium": bool(ligne[1]), "trial_until": ligne[2]}
+
+
+def supprimer_session(token):
+    if not token:
+        return
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM sessions WHERE token_hash = %s", (_hash_token(token),))
+
+
+# ============================================================
+# COMPTE DÉMO ET HISTORIQUE — PERSISTANCE EN BASE
+# ============================================================
+import json
+
+CAPITAL_DEMO_INITIAL = 10000.0
+
+
+def _normaliser_portefeuille(portefeuille):
+    """Ancien format {actif: quantité} -> {actif: {qty, pru, cat}}."""
+    resultat = {}
+    for nom, pos in (portefeuille or {}).items():
+        if isinstance(pos, dict):
+            if float(pos.get("qty", 0)) > 0:
+                resultat[nom] = {"qty": float(pos["qty"]), "pru": float(pos.get("pru", 0)), "cat": pos.get("cat")}
+        elif float(pos or 0) > 0:
+            resultat[nom] = {"qty": float(pos), "pru": 0.0, "cat": None}
+    return resultat
+
+
+def charger_donnees_utilisateur(email):
+    """Retourne (cash, portefeuille, opérations, historique) depuis la base."""
+    email = email.strip().lower()
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT cash, portfolio FROM demo_accounts WHERE email = %s", (email,))
+            compte = cur.fetchone()
+            cur.execute(
+                """SELECT date, type, actif, quantite, prix, montant, gain FROM demo_operations
+                   WHERE email = %s ORDER BY id""",
+                (email,)
+            )
+            ops = cur.fetchall()
+            cur.execute(
+                "SELECT data FROM analysis_history WHERE email = %s ORDER BY id DESC LIMIT 500",
+                (email,)
+            )
+            hist = cur.fetchall()
+
+    if compte:
+        cash = float(compte[0])
+        try:
+            portefeuille = _normaliser_portefeuille(json.loads(compte[1] or "{}"))
+        except ValueError:
+            portefeuille = {}
+    else:
+        cash, portefeuille = CAPITAL_DEMO_INITIAL, {}
+
+    operations = [
+        {"date": o[0], "type": o[1], "actif": o[2], "quantite": o[3],
+         "prix": o[4], "montant": o[5], "gain": o[6]}
+        for o in ops
+    ]
+    historique = []
+    for (data,) in reversed(hist):
+        try:
+            historique.append(json.loads(data))
+        except ValueError:
+            pass
+    return cash, portefeuille, operations, historique
+
+
+def sauvegarder_compte_demo(email, cash, portefeuille, operation=None):
+    """Enregistre le solde et les positions, et l'opération éventuelle, dans une même transaction."""
+    maintenant = datetime.now().isoformat()
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO demo_accounts (email, cash, portfolio, updated_at)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (email) DO UPDATE
+                SET cash = EXCLUDED.cash, portfolio = EXCLUDED.portfolio, updated_at = EXCLUDED.updated_at
+                """,
+                (email.strip().lower(), float(cash), json.dumps(portefeuille), maintenant)
+            )
+            if operation:
+                cur.execute(
+                    """
+                    INSERT INTO demo_operations (email, date, type, actif, quantite, prix, montant, gain)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (email.strip().lower(), operation["date"], operation["type"], operation["actif"],
+                     operation["quantite"], operation["prix"], operation["montant"], operation.get("gain"))
+                )
+
+
+def reinitialiser_compte_demo(email):
+    email = email.strip().lower()
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM demo_operations WHERE email = %s", (email,))
+            cur.execute(
+                """
+                INSERT INTO demo_accounts (email, cash, portfolio, updated_at)
+                VALUES (%s, %s, '{}', %s)
+                ON CONFLICT (email) DO UPDATE
+                SET cash = EXCLUDED.cash, portfolio = '{}', updated_at = EXCLUDED.updated_at
+                """,
+                (email, CAPITAL_DEMO_INITIAL, datetime.now().isoformat())
+            )
+
+
+def enregistrer_analyse(email, entree):
+    if not email:
+        return
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO analysis_history (email, data, created_at) VALUES (%s, %s, %s)",
+                    (email.strip().lower(), json.dumps(entree, default=str), datetime.now().isoformat())
+                )
+    except Exception as e:
+        print(f"Erreur enregistrement de l'analyse : {e}")
 
 
 def demarrer_verification_factice(email, action="reset"):
@@ -3894,6 +4102,34 @@ ASSETS = {
     "ETF": {"SPDR S&P 500 ETF": "SPY","Invesco QQQ": "QQQ","iShares Core S&P 500": "IVV"}
 }
 
+# Restauration de la session à partir du cookie (après un rafraîchissement)
+if not st.session_state.get("logged_in", False) and not st.session_state.get("session_restauree_essai"):
+    try:
+        _jeton = cookie_manager.get(SESSION_COOKIE)
+    except Exception:
+        _jeton = None
+    if _jeton:
+        st.session_state.session_restauree_essai = True
+        try:
+            _utilisateur = restaurer_session(_jeton)
+        except Exception as e:
+            print(f"Erreur restauration de session : {e}")
+            _utilisateur = None
+        if _utilisateur:
+            st.session_state.logged_in = True
+            st.session_state.user_email = _utilisateur["email"]
+            st.session_state.is_premium = _utilisateur["premium"]
+            try:
+                st.session_state.trial_until = (
+                    datetime.fromisoformat(_utilisateur["trial_until"])
+                    if _utilisateur.get("trial_until") else None
+                )
+            except (ValueError, TypeError):
+                st.session_state.trial_until = None
+            st.session_state.session_token = _jeton
+            st.session_state.show_landing = False
+            st.session_state.show_login = False
+
 if not st.session_state.get("logged_in", False):
     st.set_page_config(
         page_title="PrediTrade AI",
@@ -4237,6 +4473,22 @@ with st.sidebar:
         if st.session_state.is_premium: st.markdown('<span style="background:#00E5FF;color:#000;padding:3px 8px;border-radius:5px;font-size:10px">PREMIUM</span>',unsafe_allow_html=True)
     st.divider()
     if st.button("🚪 Se déconnecter", use_container_width=True):
+       try:
+           supprimer_session(st.session_state.get("session_token"))
+       except Exception as e:
+           print(f"Erreur suppression de session : {e}")
+       try:
+           if SESSION_COOKIE in cookie_manager.cookies:
+               cookie_manager.delete(SESSION_COOKIE, key="delete_pt_session")
+       except Exception:
+           pass
+       st.session_state.pop("session_token", None)
+       st.session_state.pop("donnees_chargees_pour", None)
+       st.session_state.cash = CAPITAL_DEMO_INITIAL
+       st.session_state.portfolio = {}
+       st.session_state.operations = []
+       st.session_state.history = []
+       st.session_state.session_restauree_essai = True
        st.session_state.logged_in = False
        st.session_state.user_email = ""
        st.session_state.is_premium = False
@@ -4246,6 +4498,25 @@ with st.sidebar:
        st.session_state.show_login = True
        st.rerun()
     st.divider()
+    if st.session_state.get("donnees_chargees_pour") != st.session_state.get("user_email"):
+        try:
+            (st.session_state.cash, st.session_state.portfolio,
+             st.session_state.operations, st.session_state.history) = charger_donnees_utilisateur(
+                st.session_state.get("user_email", "")
+            )
+            st.session_state.donnees_chargees_pour = st.session_state.get("user_email")
+        except Exception as e:
+            print(f"Erreur chargement des données : {e}")
+    if not st.session_state.get("session_token"):
+        try:
+            _jeton = creer_session_persistante(st.session_state.get("user_email", ""))
+            cookie_manager.set(
+                SESSION_COOKIE, _jeton, key="set_pt_session",
+                expires_at=datetime.now() + timedelta(days=SESSION_DUREE_JOURS)
+            )
+            st.session_state.session_token = _jeton
+        except Exception as e:
+            print(f"Erreur création de session : {e}")
     actualiser_statut_premium()
     if not st.session_state.get("paiements_verifies"):
         st.session_state.paiements_verifies = True
@@ -7183,17 +7454,20 @@ if menu == "🧠 Analyse IA Pro":
             # 📝 HISTORIQUE
             # ============================================================
 
-            st.session_state.history.append(
-                {
-                    "date": datetime.now().strftime(
-                        "%Y-%m-%d %H:%M"
-                    ),
-                    "actif": name,
-                    "score": score,
-                    "signal": signal_final,
-                    "confiance": score,
-                    "prix": prix
-                }
+            _entree_historique = {
+                "date": datetime.now().strftime(
+                    "%Y-%m-%d %H:%M"
+                ),
+                "actif": name,
+                "score": score,
+                "signal": signal_final,
+                "confiance": score,
+                "prix": prix
+            }
+            st.session_state.history.append(_entree_historique)
+            enregistrer_analyse(
+                st.session_state.get("user_email", ""),
+                _entree_historique
             )
 elif menu == "🔍 Scanner intelligent":
 
@@ -8001,16 +8275,139 @@ elif menu=="⚖️ Comparaison":
         st.metric(a1,f"{s1}/100",sig1); st.metric(a2,f"{s2}/100",sig2)
 
 elif menu=="💼 Portefeuille":
-    st.title("💼 Portefeuille"); st.metric("Cash",f"${st.session_state.cash:,.2f}")
-    cat=st.selectbox("Cat",list(ASSETS.keys()),key="port_cat"); name=st.selectbox("Actif",list(ASSETS.get(cat,{}).keys()),key="port_asset"); qty=st.number_input("Qty",0.001,1000.0,1.0)
-    if st.button("Acheter"):
-        df=charger_donnees(ASSETS[cat][name],cat)
-        if not df.empty and df["Close"].iloc[-1]*qty<=st.session_state.cash:
-            st.session_state.cash-=df["Close"].iloc[-1]*qty; st.session_state.portfolio[name]=st.session_state.portfolio.get(name,0)+qty; st.success("Achat OK")
-    if st.button("Vendre"):
-        if name in st.session_state.portfolio and st.session_state.portfolio[name]>=qty:
-            df=charger_donnees(ASSETS[cat][name],cat); st.session_state.cash+=df["Close"].iloc[-1]*qty; st.session_state.portfolio[name]-=qty; st.success("Vente OK")
-    st.json(st.session_state.portfolio)
+    st.title("💼 Portefeuille démo")
+    st.caption("Argent virtuel : teste tes idées sans risque. Capital de départ : 10 000 USD.")
+    email_courant = st.session_state.get("user_email", "")
+    portefeuille = _normaliser_portefeuille(st.session_state.portfolio)
+    st.session_state.portfolio = portefeuille
+    if st.session_state.get("port_message"):
+        st.success(st.session_state.pop("port_message"))
+
+    def _trouver_categorie(nom_actif):
+        for categorie, actifs in ASSETS.items():
+            if nom_actif in actifs:
+                return categorie
+        return None
+
+    def _prix_actuel(nom_actif, categorie):
+        categorie = categorie or _trouver_categorie(nom_actif)
+        if not categorie:
+            return None
+        try:
+            df_prix = charger_donnees(ASSETS[categorie][nom_actif], categorie)
+            if df_prix is not None and not df_prix.empty:
+                return float(df_prix["Close"].iloc[-1])
+        except Exception:
+            pass
+        return None
+
+    # Positions et valeur du portefeuille
+    lignes = []
+    valeur_positions = 0.0
+    for nom_actif, pos in portefeuille.items():
+        prix = _prix_actuel(nom_actif, pos.get("cat"))
+        valeur = (prix or pos["pru"]) * pos["qty"]
+        valeur_positions += valeur
+        gain = (prix - pos["pru"]) * pos["qty"] if prix and pos["pru"] else None
+        lignes.append({
+            "Actif": nom_actif,
+            "Quantité": round(pos["qty"], 6),
+            "Prix moyen d'achat": round(pos["pru"], 4),
+            "Prix actuel": round(prix, 4) if prix else None,
+            "Valeur (USD)": round(valeur, 2),
+            "Gain / perte (USD)": round(gain, 2) if gain is not None else None,
+            "Gain / perte (%)": round((prix / pos["pru"] - 1) * 100, 2) if prix and pos["pru"] else None,
+        })
+
+    total = st.session_state.cash + valeur_positions
+    performance = total - CAPITAL_DEMO_INITIAL
+    c1, c2, c3 = st.columns(3)
+    c1.metric("💵 Liquidités", f"${st.session_state.cash:,.2f}")
+    c2.metric("📦 Positions", f"${valeur_positions:,.2f}")
+    c3.metric("💼 Valeur totale", f"${total:,.2f}", f"{performance:+,.2f} $ ({performance / CAPITAL_DEMO_INITIAL * 100:+.2f} %)")
+
+    st.subheader("Mes positions")
+    if lignes:
+        st.dataframe(pd.DataFrame(lignes), use_container_width=True, hide_index=True)
+    else:
+        st.info("Aucune position pour le moment.")
+
+    # Passer un ordre
+    st.subheader("Passer un ordre")
+    cat = st.selectbox("Marché", list(ASSETS.keys()), key="port_cat")
+    name = st.selectbox("Actif", list(ASSETS.get(cat, {}).keys()), key="port_asset")
+    qty = st.number_input("Quantité", min_value=0.001, max_value=1_000_000.0, value=1.0, key="port_qty")
+    b1, b2 = st.columns(2)
+    acheter = b1.button("🟢 Acheter", type="primary", use_container_width=True)
+    vendre = b2.button("🔴 Vendre", use_container_width=True)
+
+    if acheter or vendre:
+        prix = _prix_actuel(name, cat)
+        if not prix:
+            st.error("Prix indisponible pour cet actif. Réessaie dans un instant.")
+        elif acheter:
+            montant = prix * qty
+            if montant > st.session_state.cash:
+                st.error(f"Liquidités insuffisantes : il faut ${montant:,.2f}.")
+            else:
+                pos = portefeuille.get(name, {"qty": 0.0, "pru": 0.0, "cat": cat})
+                nouvelle_qty = pos["qty"] + qty
+                pos["pru"] = (pos["qty"] * pos["pru"] + qty * prix) / nouvelle_qty
+                pos["qty"] = nouvelle_qty
+                pos["cat"] = cat
+                portefeuille[name] = pos
+                st.session_state.cash -= montant
+                operation = {"date": datetime.now().strftime("%Y-%m-%d %H:%M"), "type": "Achat",
+                             "actif": name, "quantite": qty, "prix": prix, "montant": montant, "gain": None}
+                st.session_state.operations.append(operation)
+                try:
+                    sauvegarder_compte_demo(email_courant, st.session_state.cash, portefeuille, operation)
+                except Exception as e:
+                    print(f"Erreur sauvegarde du portefeuille : {e}")
+                    st.warning("Achat effectué, mais il n'a pas pu être enregistré.")
+                st.session_state["port_message"] = f"Achat de {qty} {name} à ${prix:,.4f}."
+                st.rerun()
+        else:
+            pos = portefeuille.get(name)
+            if not pos or pos["qty"] < qty - 1e-9:
+                st.error("Tu ne détiens pas assez de cet actif.")
+            else:
+                montant = prix * qty
+                gain = (prix - pos["pru"]) * qty if pos["pru"] else None
+                pos["qty"] -= qty
+                if pos["qty"] <= 1e-9:
+                    portefeuille.pop(name)
+                st.session_state.cash += montant
+                operation = {"date": datetime.now().strftime("%Y-%m-%d %H:%M"), "type": "Vente",
+                             "actif": name, "quantite": qty, "prix": prix, "montant": montant, "gain": gain}
+                st.session_state.operations.append(operation)
+                try:
+                    sauvegarder_compte_demo(email_courant, st.session_state.cash, portefeuille, operation)
+                except Exception as e:
+                    print(f"Erreur sauvegarde du portefeuille : {e}")
+                    st.warning("Vente effectuée, mais elle n'a pas pu être enregistrée.")
+                st.session_state["port_message"] = f"Vente de {qty} {name} à ${prix:,.4f}."
+                st.rerun()
+
+    st.subheader("Historique des opérations")
+    if st.session_state.operations:
+        st.dataframe(pd.DataFrame(st.session_state.operations[::-1]), use_container_width=True, hide_index=True)
+    else:
+        st.info("Aucune opération pour le moment.")
+
+    with st.expander("♻️ Réinitialiser le portefeuille"):
+        st.write("Toutes les positions et opérations seront effacées, et le solde revient à 10 000 USD.")
+        confirmer = st.checkbox("Je confirme la réinitialisation", key="port_reset_ok")
+        if st.button("Réinitialiser", disabled=not confirmer, use_container_width=True):
+            try:
+                reinitialiser_compte_demo(email_courant)
+            except Exception as e:
+                print(f"Erreur réinitialisation : {e}")
+            st.session_state.cash = CAPITAL_DEMO_INITIAL
+            st.session_state.portfolio = {}
+            st.session_state.operations = []
+            st.session_state["port_message"] = "Portefeuille réinitialisé."
+            st.rerun()
 
 elif menu=="🛡️ Gestion du risque":
 
