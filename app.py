@@ -666,6 +666,15 @@ def init_db():
                 )
             """)
             cur.execute("""
+                CREATE TABLE IF NOT EXISTS user_state (
+                    email TEXT NOT NULL,
+                    cle TEXT NOT NULL,
+                    valeur TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (email, cle)
+                )
+            """)
+            cur.execute("""
                 CREATE TABLE IF NOT EXISTS sessions (
                     token_hash TEXT PRIMARY KEY,
                     email TEXT NOT NULL,
@@ -1130,6 +1139,61 @@ def enregistrer_analyse(email, entree):
                 )
     except Exception as e:
         print(f"Erreur enregistrement de l'analyse : {e}")
+
+
+# ============================================================
+# ALERTES, NOTIFICATIONS ET PRÉFÉRENCES — PERSISTANCE EN BASE
+# ============================================================
+ETAT_PERSISTANT = ("notifications", "notification_preferences")
+
+
+def charger_etat_utilisateur(email):
+    """Recharge notifications et préférences depuis la base dans la session."""
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT cle, valeur FROM user_state WHERE email = %s",
+                (email.strip().lower(),)
+            )
+            lignes = cur.fetchall()
+    for cle, valeur in lignes:
+        if cle in ETAT_PERSISTANT:
+            try:
+                st.session_state[cle] = json.loads(valeur)
+            except ValueError:
+                pass
+    st.session_state["_etat_empreintes"] = {
+        cle: json.dumps(st.session_state.get(cle), sort_keys=True, default=str)
+        for cle in ETAT_PERSISTANT
+    }
+
+
+def synchroniser_etat_utilisateur(email):
+    """Enregistre en base ce qui a changé depuis la dernière synchronisation."""
+    if not email:
+        return
+    empreintes = st.session_state.setdefault("_etat_empreintes", {})
+    for cle in ETAT_PERSISTANT:
+        if cle not in st.session_state:
+            continue
+        valeur = json.dumps(st.session_state[cle], sort_keys=True, default=str)
+        if empreintes.get(cle) == valeur:
+            continue
+        try:
+            with get_db_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO user_state (email, cle, valeur, updated_at)
+                        VALUES (%s, %s, %s, %s)
+                        ON CONFLICT (email, cle) DO UPDATE
+                        SET valeur = EXCLUDED.valeur, updated_at = EXCLUDED.updated_at
+                        """,
+                        (email.strip().lower(), cle, valeur, datetime.now().isoformat())
+                    )
+            empreintes[cle] = valeur
+        except Exception as e:
+            print(f"Erreur sauvegarde de {cle} : {e}")
 
 
 def demarrer_verification_factice(email, action="reset"):
@@ -4488,6 +4552,8 @@ with st.sidebar:
        st.session_state.portfolio = {}
        st.session_state.operations = []
        st.session_state.history = []
+       for _cle in ETAT_PERSISTANT + ("_etat_empreintes",):
+           st.session_state.pop(_cle, None)
        st.session_state.session_restauree_essai = True
        st.session_state.logged_in = False
        st.session_state.user_email = ""
@@ -4504,9 +4570,12 @@ with st.sidebar:
              st.session_state.operations, st.session_state.history) = charger_donnees_utilisateur(
                 st.session_state.get("user_email", "")
             )
+            charger_etat_utilisateur(st.session_state.get("user_email", ""))
             st.session_state.donnees_chargees_pour = st.session_state.get("user_email")
         except Exception as e:
             print(f"Erreur chargement des données : {e}")
+    else:
+        synchroniser_etat_utilisateur(st.session_state.get("user_email", ""))
     if not st.session_state.get("session_token"):
         try:
             _jeton = creer_session_persistante(st.session_state.get("user_email", ""))
@@ -9883,3 +9952,6 @@ elif menu=="🔗 Connexions aux plateformes":
 
     with c2:
         st.info("⚫ OKX\n\nBientôt disponible")
+
+# Enregistrement des alertes et préférences modifiées pendant ce rendu
+synchroniser_etat_utilisateur(st.session_state.get("user_email", ""))
