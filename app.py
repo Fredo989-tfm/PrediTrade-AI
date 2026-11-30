@@ -1811,6 +1811,8 @@ def charger_donnees(symbol, asset_type, interval="4h"):
 def indicateurs(df):
     close=df["Close"]; ema20=close.ewm(span=20,adjust=False).mean(); ema50=close.ewm(span=50,adjust=False).mean(); ema200=close.ewm(span=200,adjust=False).mean()
     delta=close.diff(); gain=delta.clip(lower=0).rolling(14).mean(); loss=-delta.clip(upper=0).rolling(14).mean(); rs=gain/loss.replace(0,np.nan); rsi=100-(100/(1+rs))
+    # Aucune baisse sur 14 bougies : RSI = 100 (et 50 si le prix n'a pas bougé du tout)
+    rsi=rsi.mask((loss==0)&(gain>0),100.0).mask((loss==0)&(gain==0),50.0)
     ema12=close.ewm(span=12,adjust=False).mean(); ema26=close.ewm(span=26,adjust=False).mean(); macd=ema12-ema26; signal=macd.ewm(span=9,adjust=False).mean(); histogram=macd-signal; momentum=close.pct_change(10)*100; volatility=close.pct_change().rolling(14).std()*100
     tr1=df["High"]-df["Low"]
     tr2=(df["High"]-close.shift(1)).abs()
