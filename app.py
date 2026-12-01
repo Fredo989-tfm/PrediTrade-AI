@@ -5101,6 +5101,55 @@ def construire_navigation():
 def aller_a(page):
     st.session_state.page_active = page
 
+
+def section_detaillee(titre):
+    """En mode Expert : section affichée normalement. En mode Débutant : repliée."""
+    if st.session_state.get("niveau_affichage") == "Expert":
+        return st.container()
+    return st.expander(f"Détails pour experts : {titre}", expanded=False)
+
+def _prix_lisible(valeur):
+    try:
+        valeur = float(valeur)
+    except (TypeError, ValueError):
+        return "—"
+    decimales = 2 if abs(valeur) >= 100 else 4
+    return f"{valeur:,.{decimales}f}".replace(",", " ").replace(".", ",")
+
+def afficher_verdict(actif, score, signal, plan, prix):
+    """Carte de synthèse en haut de l'analyse, compréhensible par un débutant."""
+    try:
+        score = float(score)
+    except (TypeError, ValueError):
+        score = 50.0
+    signal_txt = re.sub(r"^[^\wÀ-ÿ]+", "", str(signal)).strip().capitalize()
+    if score >= 60:
+        couleur, lecture = "#34D399", "Les indicateurs penchent plutôt vers une hausse."
+    elif score <= 40:
+        couleur, lecture = "#F87171", "Les indicateurs penchent plutôt vers une baisse."
+    else:
+        couleur, lecture = "#FBBF24", "Les signaux sont partagés : la prudence est de mise."
+    if not isinstance(plan, dict) or plan.get("statut") == "NO_TRADE":
+        plan_txt = "Pas de position conseillée pour l'instant : les conditions ne sont pas assez claires."
+    else:
+        plan_txt = (
+            f"Entrée vers <b>{_prix_lisible(plan.get('entree'))}</b>, "
+            f"stop de protection à <b class=\"pt-down\">{_prix_lisible(plan.get('stop_loss'))}</b>, "
+            f"premier objectif <b class=\"pt-up\">{_prix_lisible(plan.get('tp1'))}</b>."
+        )
+    st.markdown(
+        f'<div class="pt-card" style="margin-bottom:16px">'
+        f'<div class="pt-kpi-label">Verdict PrediTrade AI · {html.escape(str(actif))} · prix actuel '
+        f'<span class="pt-mono">{_prix_lisible(prix)}</span></div>'
+        f'<div class="pt-score" style="margin-top:10px">'
+        f'<div class="pt-ring" style="background:conic-gradient({couleur} {score * 3.6:.0f}deg, #1F2A36 0)">'
+        f'<div>{int(round(score))}</div></div>'
+        f'<div><div class="pt-signal" style="color:{couleur}">{html.escape(signal_txt)}</div>'
+        f'<p style="margin:6px 0 0;font-size:14px;line-height:1.55">{lecture}<br>{plan_txt}</p></div></div>'
+        f'<div class="pt-kpi-sub" style="margin-top:10px">Aide à la décision, pas un conseil financier.</div></div>',
+        unsafe_allow_html=True,
+    )
+
 # Titre affiché dans l'en-tête pour chaque page
 TITRES_PAGES = {
     "📊 Tableau de bord": "Tableau de bord",
@@ -5499,7 +5548,7 @@ if menu == "📊 Tableau de bord":
                 lignes = []
                 for analyse in reversed(historique[-6:]):
                     lignes.append({
-                        "Actif": analyse.get("symbole", analyse.get("asset", "—")),
+                        "Actif": analyse.get("actif", analyse.get("symbole", analyse.get("asset", "—"))),
                         "Signal": re.sub(r"^[^\wÀ-ÿ]+", "", str(analyse.get("signal", "—"))).strip(),
                         "Score": analyse.get("confiance", analyse.get("score", "—")),
                         "Date": analyse.get("date", ""),
@@ -6295,444 +6344,448 @@ if menu == "🧠 Analyse IA Pro":
             # EXÉCUTION
             # ============================================================
 
+            _zone_verdict = st.container()
+
             patterns_info = detecter_patterns_graphiques(df)
 
-            st.markdown(
-                "### Reconnaissance des patterns graphiques"
-            )
-
-            pattern_principal = patterns_info.get(
-                "principal"
-            )
-
-            if pattern_principal:
-
-                pc1, pc2, pc3 = st.columns(3)
-
-                pc1.metric(
-                    "Pattern principal",
-                    pattern_principal["pattern"]
+            with section_detaillee("patterns graphiques"):
+                st.markdown(
+                    "### Reconnaissance des patterns graphiques"
                 )
 
-                pc2.metric(
-                    "Confiance",
-                    f'{pattern_principal["confiance"]}/100'
+                pattern_principal = patterns_info.get(
+                    "principal"
                 )
 
-                pc3.metric(
-                    "Direction",
-                    pattern_principal["direction"]
-                )
+                if pattern_principal:
 
-                st.info(
-                    f'💡 **Lecture :** '
-                    f'{pattern_principal["description"]}\n\n'
-                    f'**Confirmation :** '
-                    f'{pattern_principal["confirmation"]:,.4f}'
-                    f'  •  '
-                    f'**Invalidation :** '
-                    f'{pattern_principal["invalidation"]:,.4f}'
-                )
+                    pc1, pc2, pc3 = st.columns(3)
 
-                if len(
-                    patterns_info["patterns"]
-                ) > 1:
+                    pc1.metric(
+                        "Pattern principal",
+                        pattern_principal["pattern"]
+                    )
 
-                    lignes_patterns = []
+                    pc2.metric(
+                        "Confiance",
+                        f'{pattern_principal["confiance"]}/100'
+                    )
 
-                    for p in patterns_info["patterns"]:
+                    pc3.metric(
+                        "Direction",
+                        pattern_principal["direction"]
+                    )
 
-                        lignes_patterns.append({
-                            "Pattern": p["pattern"],
-                            "Direction": p["direction"],
-                            "Confiance": f'{p["confiance"]}/100',
-                            "Confirmation": round(
-                                p["confirmation"],
-                                4
+                    st.info(
+                        f'💡 **Lecture :** '
+                        f'{pattern_principal["description"]}\n\n'
+                        f'**Confirmation :** '
+                        f'{pattern_principal["confirmation"]:,.4f}'
+                        f'  •  '
+                        f'**Invalidation :** '
+                        f'{pattern_principal["invalidation"]:,.4f}'
+                    )
+
+                    if len(
+                        patterns_info["patterns"]
+                    ) > 1:
+
+                        lignes_patterns = []
+
+                        for p in patterns_info["patterns"]:
+
+                            lignes_patterns.append({
+                                "Pattern": p["pattern"],
+                                "Direction": p["direction"],
+                                "Confiance": f'{p["confiance"]}/100',
+                                "Confirmation": round(
+                                    p["confirmation"],
+                                    4
+                                ),
+                                "Invalidation": round(
+                                    p["invalidation"],
+                                    4
+                                )
+                            })
+
+                        st.dataframe(
+                            pd.DataFrame(
+                                lignes_patterns
                             ),
-                            "Invalidation": round(
-                                p["invalidation"],
-                                4
-                            )
-                        })
+                            use_container_width=True,
+                            hide_index=True
+                        )
 
-                    st.dataframe(
-                        pd.DataFrame(
-                            lignes_patterns
-                        ),
-                        use_container_width=True,
-                        hide_index=True
+                else:
+
+                    st.warning(
+                        "⚠️ Aucun pattern graphique "
+                        "suffisamment fiable n'a été identifié "
+                        "sur la structure récente."
                     )
 
-            else:
+                st.caption(
+                    "ℹ️ La reconnaissance des patterns est une "
+                    "confluence technique : elle ne constitue pas "
+                    "à elle seule un signal de trading et ne remplace "
+                    "pas le PrediScore ni le MTF."
+                   )
 
-                st.warning(
-                    "⚠️ Aucun pattern graphique "
-                    "suffisamment fiable n'a été identifié "
-                    "sur la structure récente."
+                # ============================================================
+                # 🧠 ANALYSE MULTI-TIMEFRAME
+                # ============================================================
+
+                multi_tf = analyser_multi_timeframe(
+                    ASSETS[cat][name],
+                    cat
                 )
 
-            st.caption(
-                "ℹ️ La reconnaissance des patterns est une "
-                "confluence technique : elle ne constitue pas "
-                "à elle seule un signal de trading et ne remplace "
-                "pas le PrediScore ni le MTF."
-               )
-
-            # ============================================================
-            # 🧠 ANALYSE MULTI-TIMEFRAME
-            # ============================================================
-
-            multi_tf = analyser_multi_timeframe(
-                ASSETS[cat][name],
-                cat
-            )
-
-            resultats_tf = multi_tf.get(
-                "resultats",
-                []
-            )
-
-            concordance_tf = multi_tf.get(
-                "concordance",
-                "⚪ DONNÉES INSUFFISANTES"
-            )
-
-            biais_tf = multi_tf.get(
-                "biais",
-                "Neutre"
-            )
-
-            force_tf = multi_tf.get(
-                "force",
-                0
-            )
-
-            score_global_tf = multi_tf.get(
-                "score_global",
-                0
-            )
-
-            confiance_tf = multi_tf.get(
-                "confiance",
-                "Faible"
-            )
-
-            etat_global_tf = multi_tf.get(
-                "etat_global",
-                "PRUDENCE"
-            )
-
-            timeframes_analyses = multi_tf.get(
-                "timeframes_analyses",
-                0
-            )
-
-            timeframes_total = multi_tf.get(
-                "timeframes_total",
-                4
-            )
-
-            # ============================================================
-            # 🎯 SCORE PRINCIPAL
-            # ============================================================
-
-                        # ============================================================
-            # 🎯 SCORE PRINCIPAL + CONFLUENCE PATTERN / MTF
-            # ============================================================
-
-            # Score technique de base
-            score_base, signal_base, conf_base = prediscore(ind)
-
-            # ------------------------------------------------------------
-            # 📐 CONTRIBUTION DU PATTERN
-            # ------------------------------------------------------------
-
-            pattern_principal = (
-                patterns_info.get("principal")
-                if "patterns_info" in locals()
-                else None
-            )
-
-            pattern_score = 50.0
-            pattern_direction = "Neutre"
-            pattern_confiance = 0
-
-            if pattern_principal:
-
-                pattern_score = float(
-                    pattern_principal.get(
-                        "confiance",
-                        50
-                    )
+                resultats_tf = multi_tf.get(
+                    "resultats",
+                    []
                 )
 
-                pattern_direction = pattern_principal.get(
-                    "direction",
+                concordance_tf = multi_tf.get(
+                    "concordance",
+                    "⚪ DONNÉES INSUFFISANTES"
+                )
+
+                biais_tf = multi_tf.get(
+                    "biais",
                     "Neutre"
                 )
 
-                pattern_confiance = pattern_score
+                force_tf = multi_tf.get(
+                    "force",
+                    0
+                )
 
-            # ------------------------------------------------------------
-            # 🧠 CONTRIBUTION DU MULTI-TIMEFRAME
-            # ------------------------------------------------------------
+                score_global_tf = multi_tf.get(
+                    "score_global",
+                    0
+                )
 
-            mtf_score = float(
-                score_global_tf
-                if timeframes_analyses >= 2
-                else 50.0
-            )
+                confiance_tf = multi_tf.get(
+                    "confiance",
+                    "Faible"
+                )
 
-            # ------------------------------------------------------------
-            # ⚖️ SCORE DE CONFLUENCE
-            #
-            # 60 % indicateurs / PrediScore
-            # 20 % pattern graphique
-            # 20 % MTF
-            # ------------------------------------------------------------
+                etat_global_tf = multi_tf.get(
+                    "etat_global",
+                    "PRUDENCE"
+                )
 
-            score_confluence = (
-                (float(score_base) * 0.60)
-                + (pattern_score * 0.20)
-                + (mtf_score * 0.20)
-            )
+                timeframes_analyses = multi_tf.get(
+                    "timeframes_analyses",
+                    0
+                )
 
-            # ------------------------------------------------------------
-            # 🔄 COHÉRENCE DES DIRECTIONS
-            # ------------------------------------------------------------
+                timeframes_total = multi_tf.get(
+                    "timeframes_total",
+                    4
+                )
 
-            direction_base = "Neutre"
+                # ============================================================
+                # 🎯 SCORE PRINCIPAL
+                # ============================================================
 
-            if score_base >= 70:
-                direction_base = "Haussier"
+                            # ============================================================
+                # 🎯 SCORE PRINCIPAL + CONFLUENCE PATTERN / MTF
+                # ============================================================
 
-            elif score_base < 40:
-                direction_base = "Baissier"
+                # Score technique de base
+                score_base, signal_base, conf_base = prediscore(ind)
 
-            if (
-                pattern_direction == direction_base
-                and pattern_direction != "Neutre"
-            ):
+                # ------------------------------------------------------------
+                # 📐 CONTRIBUTION DU PATTERN
+                # ------------------------------------------------------------
 
-                score_confluence += 4
+                pattern_principal = (
+                    patterns_info.get("principal")
+                    if "patterns_info" in locals()
+                    else None
+                )
 
-            elif (
-                pattern_direction != "Neutre"
-                and direction_base != "Neutre"
-                and pattern_direction != direction_base
-            ):
+                pattern_score = 50.0
+                pattern_direction = "Neutre"
+                pattern_confiance = 0
 
-                score_confluence -= 4
+                if pattern_principal:
 
-            # ------------------------------------------------------------
-            # 🧠 COHÉRENCE MTF
-            # ------------------------------------------------------------
+                    pattern_score = float(
+                        pattern_principal.get(
+                            "confiance",
+                            50
+                        )
+                    )
 
-            if (
-                biais_tf in ["Haussier", "Baissier"]
-                and direction_base != "Neutre"
-            ):
+                    pattern_direction = pattern_principal.get(
+                        "direction",
+                        "Neutre"
+                    )
 
-                if biais_tf == direction_base:
+                    pattern_confiance = pattern_score
+
+                # ------------------------------------------------------------
+                # 🧠 CONTRIBUTION DU MULTI-TIMEFRAME
+                # ------------------------------------------------------------
+
+                mtf_score = float(
+                    score_global_tf
+                    if timeframes_analyses >= 2
+                    else 50.0
+                )
+
+                # ------------------------------------------------------------
+                # ⚖️ SCORE DE CONFLUENCE
+                #
+                # 60 % indicateurs / PrediScore
+                # 20 % pattern graphique
+                # 20 % MTF
+                # ------------------------------------------------------------
+
+                score_confluence = (
+                    (float(score_base) * 0.60)
+                    + (pattern_score * 0.20)
+                    + (mtf_score * 0.20)
+                )
+
+                # ------------------------------------------------------------
+                # 🔄 COHÉRENCE DES DIRECTIONS
+                # ------------------------------------------------------------
+
+                direction_base = "Neutre"
+
+                if score_base >= 70:
+                    direction_base = "Haussier"
+
+                elif score_base < 40:
+                    direction_base = "Baissier"
+
+                if (
+                    pattern_direction == direction_base
+                    and pattern_direction != "Neutre"
+                ):
+
                     score_confluence += 4
 
-                else:
+                elif (
+                    pattern_direction != "Neutre"
+                    and direction_base != "Neutre"
+                    and pattern_direction != direction_base
+                ):
+
                     score_confluence -= 4
 
-            # Limitation du score
-            score = float(
-                max(
-                    0,
-                    min(
-                        100,
-                        score_confluence
+                # ------------------------------------------------------------
+                # 🧠 COHÉRENCE MTF
+                # ------------------------------------------------------------
+
+                if (
+                    biais_tf in ["Haussier", "Baissier"]
+                    and direction_base != "Neutre"
+                ):
+
+                    if biais_tf == direction_base:
+                        score_confluence += 4
+
+                    else:
+                        score_confluence -= 4
+
+                # Limitation du score
+                score = float(
+                    max(
+                        0,
+                        min(
+                            100,
+                            score_confluence
+                        )
                     )
                 )
-            )
 
-            # ------------------------------------------------------------
-            # 🎯 NOUVELLE DÉCISION FINALE
-            # ------------------------------------------------------------
-            if score >= 88:
-               signal_final = "🟢 ACHAT FORT"
-            elif score >= 76:
-               signal_final = "🟢 ACHAT"
-            elif score >= 60:
-               signal_final = "🟡 ATTENDRE"
-            elif score >= 45:
-               signal_final = "🟠 PRUDENCE"
-            else:
-               signal_final = "🔴 VENTE"
-            # ------------------------------------------------------------
-            # 🧭 AJUSTEMENT PAR LA CONFLUENCE
-            # ------------------------------------------------------------
-
-            if (
-                pattern_direction == "Baissier"
-                and biais_tf == "Baissier"
-                and signal_final in [
-                    "ACHAT",
-                    "ACHAT FORT"
-                ]
-            ):
-
-                signal = "PRUDENCE"
-
-            elif (
-                pattern_direction == "Haussier"
-                and biais_tf == "Haussier"
-                and score >= 70
-            ):
-
-                if score >= 80:
-                    signal = "ACHAT FORT"
+                # ------------------------------------------------------------
+                # 🎯 NOUVELLE DÉCISION FINALE
+                # ------------------------------------------------------------
+                if score >= 88:
+                   signal_final = "🟢 ACHAT FORT"
+                elif score >= 76:
+                   signal_final = "🟢 ACHAT"
+                elif score >= 60:
+                   signal_final = "🟡 ATTENDRE"
+                elif score >= 45:
+                   signal_final = "🟠 PRUDENCE"
                 else:
-                    signal = "ACHAT"
+                   signal_final = "🔴 VENTE"
+                # ------------------------------------------------------------
+                # 🧭 AJUSTEMENT PAR LA CONFLUENCE
+                # ------------------------------------------------------------
+
+                if (
+                    pattern_direction == "Baissier"
+                    and biais_tf == "Baissier"
+                    and signal_final in [
+                        "ACHAT",
+                        "ACHAT FORT"
+                    ]
+                ):
+
+                    signal = "PRUDENCE"
+
+                elif (
+                    pattern_direction == "Haussier"
+                    and biais_tf == "Haussier"
+                    and score >= 70
+                ):
+
+                    if score >= 80:
+                        signal = "ACHAT FORT"
+                    else:
+                        signal = "ACHAT"
 
             # ------------------------------------------------------------
             # 📊 RÉSUMÉ DE LA CONFLUENCE
             # ------------------------------------------------------------
 
-            st.markdown(
-                "### Confluence technique finale"
-            )
+            with section_detaillee("confluence technique"):
+                st.markdown(
+                    "### Confluence technique finale"
+                )
 
-            cc1, cc2, cc3, cc4 = st.columns(4)
+                cc1, cc2, cc3, cc4 = st.columns(4)
 
-            cc1.metric(
-                "PrediScore",
-                f"{score_base:.1f}/100"
-            )
+                cc1.metric(
+                    "PrediScore",
+                    f"{score_base:.1f}/100"
+                )
 
-            cc2.metric(
-                "Pattern",
-                f"{pattern_confiance:.0f}/100"
-            )
+                cc2.metric(
+                    "Pattern",
+                    f"{pattern_confiance:.0f}/100"
+                )
 
-            cc3.metric(
-                "MTF",
-                f"{mtf_score:.1f}/100"
-            )
+                cc3.metric(
+                    "MTF",
+                    f"{mtf_score:.1f}/100"
+                )
 
-            cc4.metric(
-                "Score final",
-                f"{score:.1f}/100"
-            )
-
-            if (
-                pattern_principal
-                and biais_tf in [
-                    "Haussier",
-                    "Baissier"
-                ]
-            ):
-
-                direction_pattern = pattern_direction
+                cc4.metric(
+                    "Score final",
+                    f"{score:.1f}/100"
+                )
 
                 if (
-                    direction_pattern == biais_tf
-                    and direction_pattern != "Neutre"
+                    pattern_principal
+                    and biais_tf in [
+                        "Haussier",
+                        "Baissier"
+                    ]
                 ):
 
-                    st.success(
-                        f"🟢 **Confluence confirmée :** "
-                        f"le pattern **{pattern_principal['pattern']}** "
-                        f"et le MTF présentent un biais "
-                        f"**{biais_tf.lower()}**."
-                    )
+                    direction_pattern = pattern_direction
 
-                elif (
-                    direction_pattern != "Neutre"
-                    and direction_pattern != biais_tf
-                ):
+                    if (
+                        direction_pattern == biais_tf
+                        and direction_pattern != "Neutre"
+                    ):
 
-                    st.warning(
-                        f"🟡 **Confluence contradictoire :** "
-                        f"le pattern **{pattern_principal['pattern']}** "
-                        f"est **{direction_pattern.lower()}**, "
-                        f"tandis que le MTF est **{biais_tf.lower()}**."
-                    )
+                        st.success(
+                            f"🟢 **Confluence confirmée :** "
+                            f"le pattern **{pattern_principal['pattern']}** "
+                            f"et le MTF présentent un biais "
+                            f"**{biais_tf.lower()}**."
+                        )
 
-            st.info(
-                f"🎯 **Décision finale PrediTrade AI : "
-                f"{signal_final} — {score:.1f}/100**"
-    )
-                        # ============================================================
-            # 🧠 STRATÉGIE
-            # ============================================================
+                    elif (
+                        direction_pattern != "Neutre"
+                        and direction_pattern != biais_tf
+                    ):
 
-            strategie = selectionner_technique(
-                ind,
-                score,
-                signal_final
-            )
+                        st.warning(
+                            f"🟡 **Confluence contradictoire :** "
+                            f"le pattern **{pattern_principal['pattern']}** "
+                            f"est **{direction_pattern.lower()}**, "
+                            f"tandis que le MTF est **{biais_tf.lower()}**."
+                        )
 
-            plan = generer_plan_trade(
-                ind,
-                strategie
-            )
+                st.info(
+                    f"🎯 **Décision finale PrediTrade AI : "
+                    f"{signal_final} — {score:.1f}/100**"
+        )
+                            # ============================================================
+                # 🧠 STRATÉGIE
+                # ============================================================
 
-            approche = selectionner_approche(
-                ind,
-                score,
-                strategie,
-                plan
-            )
+                strategie = selectionner_technique(
+                    ind,
+                    score,
+                    signal_final
+                )
 
-            setup = evaluer_qualite_setup(
-                ind,
-                score,
-                strategie,
-                plan
-            )
-            # ============================================================
-            # 📊 VALEURS TECHNIQUES
-            # ============================================================
+                plan = generer_plan_trade(
+                    ind,
+                    strategie
+                )
 
-            prix = float(
-                ind["close"].iloc[-1]
-            )
+                approche = selectionner_approche(
+                    ind,
+                    score,
+                    strategie,
+                    plan
+                )
 
-            rsi = float(
-                ind["rsi"].iloc[-1]
-            )
+                setup = evaluer_qualite_setup(
+                    ind,
+                    score,
+                    strategie,
+                    plan
+                )
+                # ============================================================
+                # 📊 VALEURS TECHNIQUES
+                # ============================================================
 
-            momentum = float(
-                ind["momentum"].iloc[-1]
-            )
+                prix = float(
+                    ind["close"].iloc[-1]
+                )
 
-            macd = float(
-                ind["macd"].iloc[-1]
-            )
+                rsi = float(
+                    ind["rsi"].iloc[-1]
+                )
 
-            macd_signal = float(
-                ind["signal"].iloc[-1]
-            )
+                momentum = float(
+                    ind["momentum"].iloc[-1]
+                )
 
-            ema20 = float(
-                ind["ema20"].iloc[-1]
-            )
+                macd = float(
+                    ind["macd"].iloc[-1]
+                )
 
-            ema50 = float(
-                ind["ema50"].iloc[-1]
-            )
+                macd_signal = float(
+                    ind["signal"].iloc[-1]
+                )
 
-            ema200 = float(
-                ind["ema200"].iloc[-1]
-            )
+                ema20 = float(
+                    ind["ema20"].iloc[-1]
+                )
 
-            # ============================================================
-            # 🛡️ GESTION DU RISQUE
-            # ============================================================
+                ema50 = float(
+                    ind["ema50"].iloc[-1]
+                )
 
-            risque_info = calculer_risque_trade(
-                plan,
-                capital=float(
-                    st.session_state.cash
-                ),
-                risque_pct=1.0
-            )
+                ema200 = float(
+                    ind["ema200"].iloc[-1]
+                )
+
+                # ============================================================
+                # 🛡️ GESTION DU RISQUE
+                # ============================================================
+
+                risque_info = calculer_risque_trade(
+                    plan,
+                    capital=float(
+                        st.session_state.cash
+                    ),
+                    risque_pct=1.0
+                )
 
             # ============================================================
             # ✅ ANALYSE TERMINÉE
@@ -6746,152 +6799,153 @@ if menu == "🧠 Analyse IA Pro":
             # 🧠 ANALYSE MULTI-TIMEFRAME
             # ============================================================
 
-            st.markdown(
-                "### Analyse Multi-Timeframe"
-            )
-
-            col1, col2, col3 = st.columns(3)
-
-            with col1:
-                st.metric(
-                    "Score global MTF",
-                    f"{score_global_tf:.1f}/100"
-                )
-
-            with col2:
-                st.metric(
-                    "Concordance",
-                    concordance_tf
-                )
-
-            with col3:
-                st.metric(
-                    "Biais dominant",
-                    biais_tf,
-                    f"{force_tf}%"
-                )
-
-            # Informations complémentaires MTF
-
-            c1, c2, c3 = st.columns(3)
-
-            with c1:
-                st.metric(
-                    "Confiance MTF",
-                    confiance_tf
-                )
-
-            with c2:
-                st.metric(
-                    "État global",
-                    etat_global_tf
-                )
-
-            with c3:
-                st.metric(
-                    "Timeframes",
-                    f"{timeframes_analyses}/{timeframes_total}"
-                )
-
-            # ============================================================
-            # 📊 LECTURE DES TIMEFRAMES
-            # ============================================================
-
-            if resultats_tf:
-
+            with section_detaillee("analyse multi-timeframe"):
                 st.markdown(
-                    "#### Lecture des différentes périodes"
+                    "### Analyse Multi-Timeframe"
                 )
 
-                lignes_tf = []
+                col1, col2, col3 = st.columns(3)
 
-                ordre_tf = [
-                    "15M",
-                    "1H",
-                    "4H",
-                    "1D"
-                ]
-
-                for nom_tf in ordre_tf:
-
-                    resultat = next(
-                        (
-                            r
-                            for r in resultats_tf
-                            if r.get("timeframe") == nom_tf
-                        ),
-                        None
+                with col1:
+                    st.metric(
+                        "Score global MTF",
+                        f"{score_global_tf:.1f}/100"
                     )
 
-                    if resultat is None:
-                        continue
-
-                    lignes_tf.append(
-                        {
-                            "Timeframe": resultat.get(
-                                "timeframe",
-                                nom_tf
-                            ),
-                            "Intervalle": resultat.get(
-                                "interval",
-                                ""
-                            ),
-                            "PrediScore": resultat.get(
-                                "score",
-                                0
-                            ),
-                            "Signal": resultat.get(
-                                "signal",
-                                "N/A"
-                            ),
-                            "Biais": resultat.get(
-                                "biais",
-                                "N/A"
-                            )
-                        }
+                with col2:
+                    st.metric(
+                        "Concordance",
+                        concordance_tf
                     )
 
-                if lignes_tf:
-
-                    st.dataframe(
-                        pd.DataFrame(lignes_tf),
-                        use_container_width=True,
-                        hide_index=True
+                with col3:
+                    st.metric(
+                        "Biais dominant",
+                        biais_tf,
+                        f"{force_tf}%"
                     )
 
-            else:
+                # Informations complémentaires MTF
 
-                st.warning(
-                    "⚠️ Aucune timeframe exploitable n'a pu être analysée."
-                )
+                c1, c2, c3 = st.columns(3)
 
-            # ============================================================
-            # 📡 INTERPRÉTATION DE LA CONCORDANCE
-            # ============================================================
+                with c1:
+                    st.metric(
+                        "Confiance MTF",
+                        confiance_tf
+                    )
 
-            if biais_tf == "Haussier":
+                with c2:
+                    st.metric(
+                        "État global",
+                        etat_global_tf
+                    )
 
-                st.success(
-                    f"🟢 Concordance multi-timeframe "
-                    f"{concordance_tf} : le biais dominant est "
-                    f"haussier sur {force_tf}% des périodes analysées."
-                )
+                with c3:
+                    st.metric(
+                        "Timeframes",
+                        f"{timeframes_analyses}/{timeframes_total}"
+                    )
 
-            elif biais_tf == "Baissier":
+                # ============================================================
+                # 📊 LECTURE DES TIMEFRAMES
+                # ============================================================
 
-                st.error(
-                    f"🔴 Concordance multi-timeframe "
-                    f"{concordance_tf} : le biais dominant est "
-                    f"baissier sur {force_tf}% des périodes analysées."
-                )
+                if resultats_tf:
 
-            else:
+                    st.markdown(
+                        "#### Lecture des différentes périodes"
+                    )
 
-                st.warning(
-                    "🟡 Les différentes périodes présentent "
-                    "des signaux mixtes. La confirmation "
-                    "multi-timeframe est limitée."
-                )
+                    lignes_tf = []
+
+                    ordre_tf = [
+                        "15M",
+                        "1H",
+                        "4H",
+                        "1D"
+                    ]
+
+                    for nom_tf in ordre_tf:
+
+                        resultat = next(
+                            (
+                                r
+                                for r in resultats_tf
+                                if r.get("timeframe") == nom_tf
+                            ),
+                            None
+                        )
+
+                        if resultat is None:
+                            continue
+
+                        lignes_tf.append(
+                            {
+                                "Timeframe": resultat.get(
+                                    "timeframe",
+                                    nom_tf
+                                ),
+                                "Intervalle": resultat.get(
+                                    "interval",
+                                    ""
+                                ),
+                                "PrediScore": resultat.get(
+                                    "score",
+                                    0
+                                ),
+                                "Signal": resultat.get(
+                                    "signal",
+                                    "N/A"
+                                ),
+                                "Biais": resultat.get(
+                                    "biais",
+                                    "N/A"
+                                )
+                            }
+                        )
+
+                    if lignes_tf:
+
+                        st.dataframe(
+                            pd.DataFrame(lignes_tf),
+                            use_container_width=True,
+                            hide_index=True
+                        )
+
+                else:
+
+                    st.warning(
+                        "⚠️ Aucune timeframe exploitable n'a pu être analysée."
+                    )
+
+                # ============================================================
+                # 📡 INTERPRÉTATION DE LA CONCORDANCE
+                # ============================================================
+
+                if biais_tf == "Haussier":
+
+                    st.success(
+                        f"🟢 Concordance multi-timeframe "
+                        f"{concordance_tf} : le biais dominant est "
+                        f"haussier sur {force_tf}% des périodes analysées."
+                    )
+
+                elif biais_tf == "Baissier":
+
+                    st.error(
+                        f"🔴 Concordance multi-timeframe "
+                        f"{concordance_tf} : le biais dominant est "
+                        f"baissier sur {force_tf}% des périodes analysées."
+                    )
+
+                else:
+
+                    st.warning(
+                        "🟡 Les différentes périodes présentent "
+                        "des signaux mixtes. La confirmation "
+                        "multi-timeframe est limitée."
+                    )
 
             # ============================================================
             # 🎯 PLAN DE TRADE
@@ -6979,284 +7033,285 @@ if menu == "🧠 Analyse IA Pro":
             # 🧠 STRATÉGIE
             # ============================================================
 
-            st.subheader(
-                "Stratégie sélectionnée par PrediTrade AI"
-            )
-
-            c1, c2, c3 = st.columns(3)
-
-            c1.metric(
-                "Régime",
-                strategie["regime"]
-            )
-
-            c2.metric(
-                "Technique",
-                strategie["nom"]
-            )
-
-            c3.metric(
-                "Qualité",
-                f'{strategie["qualite"]}/100'
-            )
-
-            st.info(
-                f'💡 **Pourquoi cette technique ?** '
-                f'{strategie["raison"]}\n\n'
-                f'**Biais du marché :** '
-                f'{strategie["biais"]}'
-            )
-
-            # ============================================================
-            # ⚙️ APPROCHE
-            # ============================================================
-
-            st.subheader(
-                "Approche recommandée par PrediTrade AI"
-            )
-
-            c1, c2, c3 = st.columns(3)
-
-            c1.metric(
-                "Approche",
-                approche["approche"]
-            )
-
-            c2.metric(
-                "Levier",
-                approche["levier"]
-            )
-
-            c3.metric(
-                "Niveau",
-                approche["niveau"]
-            )
-
-            st.info(
-                f'🧠 **Pourquoi cette approche ?** '
-                f'{approche["raison"]}'
-            )
-
-            # ============================================================
-            # ⭐ QUALITÉ DU SETUP
-            # ============================================================
-
-            st.subheader(
-                "Qualité du setup"
-            )
-
-            c1, c2, c3 = st.columns(3)
-
-            c1.metric(
-                "Qualité",
-                f'{setup["qualite"]}/100'
-            )
-
-            c2.metric(
-                "Confluence",
-                f'{setup["confluence"]}/100'
-            )
-
-            c3.metric(
-                "Risque",
-                setup["risque"]
-            )
-
-            st.info(
-                f'🧠 **Évaluation :** {setup["niveau"]}\n\n'
-                f'{setup["raison"]}'
-            )
-
-                        # ============================================================
-            # 🎯 PREDITRADE SCORE
-            # ============================================================
-
-            c1, c2, c3 = st.columns(3)
-
-            c1.metric(
-                "PrediScore",
-                f"{score:.1f}/100"
-            )
-
-            c2.metric(
-                "Signal",
-                signal_final
-            )
-
-            c3.metric(
-                "Confiance",
-                f"{score:.1f}/100"
-            )
-
-            # ============================================================
-            # 📊 INDICATEURS PRINCIPAUX
-            # ============================================================
-
-            c1, c2, c3 = st.columns(3)
-
-            c1.metric(
-                "Prix",
-                f"{prix:,.4f}"
-            )
-
-            c2.metric(
-                "RSI",
-                f"{rsi:.1f}"
-            )
-
-            c3.metric(
-                "Momentum",
-                f"{momentum:.2f}%"
-            )
-
-            st.divider()
-
-                        # ============================================================
-            # 🔮 SCÉNARIOS
-            # ============================================================
-
-            st.subheader(
-                "Scénarios du marché"
-            )
-
-            # Construction des scénarios à partir du score final
-            probabilite_principal = int(round(score))
-
-            probabilite_adverse = int(
-                round(
-                    max(
-                        0,
-                        min(
-                            100,
-                            100 - score
-                        )
-                    )
+            with section_detaillee("stratégie, approche, qualité et scénarios"):
+                st.subheader(
+                    "Stratégie sélectionnée par PrediTrade AI"
                 )
-            )
 
-            probabilite_neutre = int(
-                round(
-                    max(
-                        0,
-                        min(
-                            100,
-                            100 - abs(score - 50) * 2
-                        )
-                    )
+                c1, c2, c3 = st.columns(3)
+
+                c1.metric(
+                    "Régime",
+                    strategie["regime"]
                 )
-            )
 
-            # Normalisation pour éviter une somme > 100
-            total_scenarios = (
-                probabilite_principal
-                + probabilite_adverse
-                + probabilite_neutre
-            )
-
-            if total_scenarios > 100:
-                facteur = 100 / total_scenarios
-
-                probabilite_principal = int(
-                    round(probabilite_principal * facteur)
+                c2.metric(
+                    "Technique",
+                    strategie["nom"]
                 )
+
+                c3.metric(
+                    "Qualité",
+                    f'{strategie["qualite"]}/100'
+                )
+
+                st.info(
+                    f'💡 **Pourquoi cette technique ?** '
+                    f'{strategie["raison"]}\n\n'
+                    f'**Biais du marché :** '
+                    f'{strategie["biais"]}'
+                )
+
+                # ============================================================
+                # ⚙️ APPROCHE
+                # ============================================================
+
+                st.subheader(
+                    "Approche recommandée par PrediTrade AI"
+                )
+
+                c1, c2, c3 = st.columns(3)
+
+                c1.metric(
+                    "Approche",
+                    approche["approche"]
+                )
+
+                c2.metric(
+                    "Levier",
+                    approche["levier"]
+                )
+
+                c3.metric(
+                    "Niveau",
+                    approche["niveau"]
+                )
+
+                st.info(
+                    f'🧠 **Pourquoi cette approche ?** '
+                    f'{approche["raison"]}'
+                )
+
+                # ============================================================
+                # ⭐ QUALITÉ DU SETUP
+                # ============================================================
+
+                st.subheader(
+                    "Qualité du setup"
+                )
+
+                c1, c2, c3 = st.columns(3)
+
+                c1.metric(
+                    "Qualité",
+                    f'{setup["qualite"]}/100'
+                )
+
+                c2.metric(
+                    "Confluence",
+                    f'{setup["confluence"]}/100'
+                )
+
+                c3.metric(
+                    "Risque",
+                    setup["risque"]
+                )
+
+                st.info(
+                    f'🧠 **Évaluation :** {setup["niveau"]}\n\n'
+                    f'{setup["raison"]}'
+                )
+
+                            # ============================================================
+                # 🎯 PREDITRADE SCORE
+                # ============================================================
+
+                c1, c2, c3 = st.columns(3)
+
+                c1.metric(
+                    "PrediScore",
+                    f"{score:.1f}/100"
+                )
+
+                c2.metric(
+                    "Signal",
+                    signal_final
+                )
+
+                c3.metric(
+                    "Confiance",
+                    f"{score:.1f}/100"
+                )
+
+                # ============================================================
+                # 📊 INDICATEURS PRINCIPAUX
+                # ============================================================
+
+                c1, c2, c3 = st.columns(3)
+
+                c1.metric(
+                    "Prix",
+                    f"{prix:,.4f}"
+                )
+
+                c2.metric(
+                    "RSI",
+                    f"{rsi:.1f}"
+                )
+
+                c3.metric(
+                    "Momentum",
+                    f"{momentum:.2f}%"
+                )
+
+                st.divider()
+
+                            # ============================================================
+                # 🔮 SCÉNARIOS
+                # ============================================================
+
+                st.subheader(
+                    "Scénarios du marché"
+                )
+
+                # Construction des scénarios à partir du score final
+                probabilite_principal = int(round(score))
 
                 probabilite_adverse = int(
-                    round(probabilite_adverse * facteur)
-                )
-
-                probabilite_neutre = (
-                    100
-                    - probabilite_principal
-                    - probabilite_adverse
-                )
-
-            direction_principale = (
-                pattern_direction
-                if pattern_direction != "Neutre"
-                else biais_tf
-            )
-
-            if direction_principale == "Haussier":
-                condition_principale = (
-                    "Le biais technique et/ou le pattern "
-                    "favorise une poursuite haussière."
-                )
-
-                direction_adverse = "Baissier"
-
-            elif direction_principale == "Baissier":
-                condition_principale = (
-                    "Le biais technique et/ou le pattern "
-                    "favorise une poursuite baissière."
-                )
-
-                direction_adverse = "Haussier"
-
-            else:
-                direction_principale = "Neutre"
-                condition_principale = (
-                    "Les signaux restent insuffisamment alignés."
-                )
-
-                direction_adverse = "Neutre"
-
-            scenarios = {
-                "principal": {
-                    "probabilite": probabilite_principal,
-                    "direction": direction_principale,
-                    "condition": condition_principale
-                },
-                "adverse": {
-                    "probabilite": probabilite_adverse,
-                    "direction": direction_adverse,
-                    "condition": (
-                        "Le scénario principal est invalidé "
-                        "ou le biais s'inverse."
+                    round(
+                        max(
+                            0,
+                            min(
+                                100,
+                                100 - score
+                            )
+                        )
                     )
-                },
-                "neutre": {
-                    "probabilite": probabilite_neutre,
-                    "direction": "Neutre",
-                    "condition": (
-                        "Le marché reste en consolidation "
-                        "ou les signaux deviennent contradictoires."
+                )
+
+                probabilite_neutre = int(
+                    round(
+                        max(
+                            0,
+                            min(
+                                100,
+                                100 - abs(score - 50) * 2
+                            )
+                        )
                     )
+                )
+
+                # Normalisation pour éviter une somme > 100
+                total_scenarios = (
+                    probabilite_principal
+                    + probabilite_adverse
+                    + probabilite_neutre
+                )
+
+                if total_scenarios > 100:
+                    facteur = 100 / total_scenarios
+
+                    probabilite_principal = int(
+                        round(probabilite_principal * facteur)
+                    )
+
+                    probabilite_adverse = int(
+                        round(probabilite_adverse * facteur)
+                    )
+
+                    probabilite_neutre = (
+                        100
+                        - probabilite_principal
+                        - probabilite_adverse
+                    )
+
+                direction_principale = (
+                    pattern_direction
+                    if pattern_direction != "Neutre"
+                    else biais_tf
+                )
+
+                if direction_principale == "Haussier":
+                    condition_principale = (
+                        "Le biais technique et/ou le pattern "
+                        "favorise une poursuite haussière."
+                    )
+
+                    direction_adverse = "Baissier"
+
+                elif direction_principale == "Baissier":
+                    condition_principale = (
+                        "Le biais technique et/ou le pattern "
+                        "favorise une poursuite baissière."
+                    )
+
+                    direction_adverse = "Haussier"
+
+                else:
+                    direction_principale = "Neutre"
+                    condition_principale = (
+                        "Les signaux restent insuffisamment alignés."
+                    )
+
+                    direction_adverse = "Neutre"
+
+                scenarios = {
+                    "principal": {
+                        "probabilite": probabilite_principal,
+                        "direction": direction_principale,
+                        "condition": condition_principale
+                    },
+                    "adverse": {
+                        "probabilite": probabilite_adverse,
+                        "direction": direction_adverse,
+                        "condition": (
+                            "Le scénario principal est invalidé "
+                            "ou le biais s'inverse."
+                        )
+                    },
+                    "neutre": {
+                        "probabilite": probabilite_neutre,
+                        "direction": "Neutre",
+                        "condition": (
+                            "Le marché reste en consolidation "
+                            "ou les signaux deviennent contradictoires."
+                        )
+                    }
                 }
-            }
 
-            c1, c2, c3 = st.columns(3)
+                c1, c2, c3 = st.columns(3)
 
-            c1.metric(
-                "Scénario principal",
-                f'{scenarios["principal"]["probabilite"]}%'
-            )
+                c1.metric(
+                    "Scénario principal",
+                    f'{scenarios["principal"]["probabilite"]}%'
+                )
 
-            c2.metric(
-                "Scénario adverse",
-                f'{scenarios["adverse"]["probabilite"]}%'
-            )
+                c2.metric(
+                    "Scénario adverse",
+                    f'{scenarios["adverse"]["probabilite"]}%'
+                )
 
-            c3.metric(
-                "Scénario neutre",
-                f'{scenarios["neutre"]["probabilite"]}%'
-            )
+                c3.metric(
+                    "Scénario neutre",
+                    f'{scenarios["neutre"]["probabilite"]}%'
+                )
 
-            st.write(
-                f'**{scenarios["principal"]["direction"]}** — '
-                f'{scenarios["principal"]["condition"]}'
-            )
+                st.write(
+                    f'**{scenarios["principal"]["direction"]}** — '
+                    f'{scenarios["principal"]["condition"]}'
+                )
 
-            st.write(
-                f'**{scenarios["adverse"]["direction"]}** — '
-                f'{scenarios["adverse"]["condition"]}'
-            )
+                st.write(
+                    f'**{scenarios["adverse"]["direction"]}** — '
+                    f'{scenarios["adverse"]["condition"]}'
+                )
 
-            st.write(
-                f'**{scenarios["neutre"]["direction"]}** — '
-                f'{scenarios["neutre"]["condition"]}'
-            )
+                st.write(
+                    f'**{scenarios["neutre"]["direction"]}** — '
+                    f'{scenarios["neutre"]["condition"]}'
+                )
 
-            st.divider()
+                st.divider()
             # ============================================================
             # 📊 GRAPHIQUE DU MARCHÉ
             # ============================================================
@@ -7457,76 +7512,80 @@ if menu == "🧠 Analyse IA Pro":
             # 📋 RÉSUMÉ TECHNIQUE
             # ============================================================
 
-            st.subheader(
-                "Résumé technique"
-            )
+            with section_detaillee("résumé technique"):
+                st.subheader(
+                    "Résumé technique"
+                )
 
-            resume = pd.DataFrame(
-                [
-                    {
-                        "Indicateur": "EMA20",
-                        "Valeur": f"{ema20:,.4f}",
-                        "Lecture": (
-                            "Haussière"
-                            if ema20 > ema50
-                            else "Baissière"
-                        )
-                    },
-                    {
-                        "Indicateur": "EMA50",
-                        "Valeur": f"{ema50:,.4f}",
-                        "Lecture": (
-                            "Haussière"
-                            if ema50 > ema200
-                            else "Baissière"
-                        )
-                    },
-                    {
-                        "Indicateur": "EMA200",
-                        "Valeur": f"{ema200:,.4f}",
-                        "Lecture": (
-                            "Prix au-dessus"
-                            if prix > ema200
-                            else "Prix sous"
-                        )
-                    },
-                    {
-                        "Indicateur": "RSI",
-                        "Valeur": f"{rsi:.1f}",
-                        "Lecture": (
-                            "Suracheté"
-                            if rsi > 70
-                            else "Survendu"
-                            if rsi < 30
-                            else "Zone normale"
-                        )
-                    },
-                    {
-                        "Indicateur": "MACD",
-                        "Valeur": f"{macd:.4f}",
-                        "Lecture": (
-                            "Haussier"
-                            if macd > macd_signal
-                            else "Baissier"
-                        )
-                    },
-                    {
-                        "Indicateur": "Momentum",
-                        "Valeur": f"{momentum:.2f}%",
-                        "Lecture": (
-                            "Positif"
-                            if momentum > 0
-                            else "Négatif"
-                        )
-                    }
-                ]
-            )
+                resume = pd.DataFrame(
+                    [
+                        {
+                            "Indicateur": "EMA20",
+                            "Valeur": f"{ema20:,.4f}",
+                            "Lecture": (
+                                "Haussière"
+                                if ema20 > ema50
+                                else "Baissière"
+                            )
+                        },
+                        {
+                            "Indicateur": "EMA50",
+                            "Valeur": f"{ema50:,.4f}",
+                            "Lecture": (
+                                "Haussière"
+                                if ema50 > ema200
+                                else "Baissière"
+                            )
+                        },
+                        {
+                            "Indicateur": "EMA200",
+                            "Valeur": f"{ema200:,.4f}",
+                            "Lecture": (
+                                "Prix au-dessus"
+                                if prix > ema200
+                                else "Prix sous"
+                            )
+                        },
+                        {
+                            "Indicateur": "RSI",
+                            "Valeur": f"{rsi:.1f}",
+                            "Lecture": (
+                                "Suracheté"
+                                if rsi > 70
+                                else "Survendu"
+                                if rsi < 30
+                                else "Zone normale"
+                            )
+                        },
+                        {
+                            "Indicateur": "MACD",
+                            "Valeur": f"{macd:.4f}",
+                            "Lecture": (
+                                "Haussier"
+                                if macd > macd_signal
+                                else "Baissier"
+                            )
+                        },
+                        {
+                            "Indicateur": "Momentum",
+                            "Valeur": f"{momentum:.2f}%",
+                            "Lecture": (
+                                "Positif"
+                                if momentum > 0
+                                else "Négatif"
+                            )
+                        }
+                    ]
+                )
 
-            st.dataframe(
-                resume,
-                use_container_width=True,
-                hide_index=True
-            )
+                st.dataframe(
+                    resume,
+                    use_container_width=True,
+                    hide_index=True
+                )
+            with _zone_verdict:
+                afficher_verdict(name, score, signal_final, plan, prix)
+
 
                         # ============================================================
             # 📝 HISTORIQUE
