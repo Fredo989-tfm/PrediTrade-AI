@@ -17,6 +17,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.google.firebase.messaging.FirebaseMessaging
 
 /**
@@ -37,7 +39,7 @@ class MainActivity : ComponentActivity() {
         PushService.creerCanal(this)
 
         webView = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#0A1628"))
+            setBackgroundColor(Color.parseColor("#0A0E13"))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.loadWithOverviewMode = true
@@ -57,6 +59,16 @@ class MainActivity : ComponentActivity() {
             setAcceptThirdPartyCookies(webView, true)
         }
         setContentView(webView)
+
+        // Android 15 affiche l'app sous la barre d'état et la barre de navigation :
+        // on décale la page pour qu'elle reste dans la zone visible.
+        ViewCompat.setOnApplyWindowInsetsListener(webView) { vue, insets ->
+            val barres = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            vue.setPadding(barres.left, barres.top, barres.right, barres.bottom)
+            insets
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
