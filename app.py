@@ -722,6 +722,8 @@ REGLAGES_DEFAUT = {
     "gratuit_analyses_par_jour": "3",    # Analyses IA par jour en version gratuite
     "gratuit_assistant_ia": "1",         # Assistant IA accessible en gratuit (1 = oui)
     "gratuit_scanner": "0",              # Scanner accessible en gratuit (1 = oui)
+    "alertes_auto": "1",                 # Surveillance automatique toutes les 15 min (surveillance_alertes.py)
+    "gratuit_alertes_auto": "1",         # Alertes automatiques aussi pour les comptes gratuits
 }
 
 
@@ -10334,6 +10336,9 @@ if menu == "🛠️ Administration" and st.session_state.get("is_admin"):
             analyses = c2.number_input("Analyses gratuites par jour", min_value=0, step=1, value=reglage_int("gratuit_analyses_par_jour"))
             assistant = st.checkbox("Assistant IA accessible en version gratuite", value=reglage_bool("gratuit_assistant_ia"))
             scanner = st.checkbox("Scanner accessible en version gratuite", value=reglage_bool("gratuit_scanner"))
+            st.markdown("**Alertes automatiques sur téléphone**")
+            alertes_auto = st.checkbox("Surveiller les marchés automatiquement (toutes les 15 min)", value=reglage_bool("alertes_auto"))
+            alertes_gratuit = st.checkbox("Alertes automatiques aussi pour les comptes gratuits", value=reglage_bool("gratuit_alertes_auto"))
             if st.form_submit_button("💾 Enregistrer les réglages", type="primary"):
                 try:
                     sauver_reglages({
@@ -10341,11 +10346,22 @@ if menu == "🛠️ Administration" and st.session_state.get("is_admin"):
                         "essai_jours": int(essai), "gratuit_analyses_par_jour": int(analyses),
                         "gratuit_assistant_ia": "1" if assistant else "0",
                         "gratuit_scanner": "1" if scanner else "0",
+                        "alertes_auto": "1" if alertes_auto else "0",
+                        "gratuit_alertes_auto": "1" if alertes_gratuit else "0",
                     })
                     st.success("Réglages enregistrés. Ils s'appliquent immédiatement.")
                 except Exception as e:
                     print(f"Erreur sauvegarde des réglages : {e}")
                     st.error("Impossible d'enregistrer les réglages.")
+
+        try:
+            dernier_passage = _lire_reglages_base().get("surveillance_dernier_passage")
+        except Exception:
+            dernier_passage = None
+        if dernier_passage:
+            st.caption(f"Dernière surveillance automatique : {dernier_passage}")
+        else:
+            st.caption("La surveillance automatique n'a pas encore tourné sur ce serveur (voir deploiement/surveillance-alertes.md).")
 
     with onglet_users:
         st.subheader("Utilisateurs")
