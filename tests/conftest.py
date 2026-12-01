@@ -1,8 +1,8 @@
 """Outils communs aux tests de PrediTrade AI.
 
-app.py est une application Streamlit qui s'exécute dès qu'on l'importe.
-Pour tester ses fonctions de calcul sans lancer toute l'application,
-on extrait uniquement les fonctions voulues du fichier source.
+Les fonctions de l'application sont dans le paquet preditrade/ (un module par
+domaine). Certaines utilisent Streamlit (cache, session) : pour les tester sans
+lancer l'application, on extrait uniquement les fonctions voulues des fichiers source.
 """
 import ast
 import hashlib
@@ -14,23 +14,24 @@ import numpy as np
 import pandas as pd
 import pytest
 
-APP = Path(__file__).resolve().parent.parent / "app.py"
-_ARBRE = ast.parse(APP.read_text(encoding="utf-8"))
+PAQUET = Path(__file__).resolve().parent.parent / "preditrade"
+_ARBRES = [(f, ast.parse(f.read_text(encoding="utf-8"))) for f in sorted(PAQUET.glob("*.py"))]
 
 
 def charger_fonctions(*noms, **globales):
-    """Retourne un espace de noms contenant les fonctions demandées d'app.py."""
+    """Retourne un espace de noms contenant les fonctions demandées de preditrade/."""
     ns = {"np": np, "pd": pd, "datetime": datetime, "timedelta": timedelta,
           "hashlib": hashlib, "hmac": hmac}
     ns.update(globales)
     trouvees = set()
-    for noeud in _ARBRE.body:
-        if isinstance(noeud, ast.FunctionDef) and noeud.name in noms:
-            noeud.decorator_list = []
-            exec(compile(ast.Module([noeud], []), str(APP), "exec"), ns)
-            trouvees.add(noeud.name)
+    for fichier, arbre in _ARBRES:
+        for noeud in arbre.body:
+            if isinstance(noeud, ast.FunctionDef) and noeud.name in noms:
+                noeud.decorator_list = []
+                exec(compile(ast.Module([noeud], []), str(fichier), "exec"), ns)
+                trouvees.add(noeud.name)
     manquantes = set(noms) - trouvees
-    assert not manquantes, f"Fonctions introuvables dans app.py : {manquantes}"
+    assert not manquantes, f"Fonctions introuvables dans preditrade/ : {manquantes}"
     return ns
 
 

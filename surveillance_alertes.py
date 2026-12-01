@@ -7,7 +7,7 @@ d'alerte, exactement comme le bouton « Vérifier les marchés maintenant »,
 enregistre les nouvelles alertes dans son compte et envoie les urgentes et
 importantes sur son téléphone.
 
-Il réutilise les fonctions d'app.py sans lancer l'interface Streamlit.
+Il réutilise les fonctions du paquet preditrade/ sans lancer l'interface Streamlit.
 
 Usage (depuis le dossier de l'application, pour trouver .streamlit/secrets.toml) :
     .venv/bin/python surveillance_alertes.py            # un passage
@@ -32,9 +32,9 @@ import psycopg
 import requests
 import streamlit
 
-APP = Path(__file__).resolve().parent / "app.py"
+PAQUET = Path(__file__).resolve().parent / "preditrade"
 
-# Fonctions d'app.py nécessaires (avec leurs dépendances) et constantes
+# Fonctions de preditrade/ nécessaires (avec leurs dépendances) et constantes
 FONCTIONS = {
     "get_database_url", "get_db_connection",
     "_lire_reglages_base", "reglage", "reglage_bool", "_date_ou_none", "premium_actif",
@@ -71,27 +71,28 @@ class _StProxy:
 
 
 def charger_app():
-    """Charge les fonctions et constantes utiles d'app.py dans un espace de noms."""
+    """Charge les fonctions et constantes utiles de preditrade/ dans un espace de noms."""
     st = _StProxy()
     ns = {
         "st": st, "requests": requests, "hashlib": hashlib, "hmac": hmac, "urllib": urllib,
         "pd": pd, "np": np, "datetime": datetime, "timedelta": timedelta, "time": time,
         "json": json, "os": os, "psycopg": psycopg,
     }
-    arbre = ast.parse(APP.read_text(encoding="utf-8"))
     trouvees = set()
-    for noeud in arbre.body:
-        if isinstance(noeud, ast.FunctionDef) and noeud.name in FONCTIONS:
-            noeud.decorator_list = []  # pas de cache Streamlit hors interface
-            exec(compile(ast.Module([noeud], []), str(APP), "exec"), ns)
-            trouvees.add(noeud.name)
-        elif isinstance(noeud, ast.Assign) and any(
-            isinstance(c, ast.Name) and c.id in CONSTANTES for c in noeud.targets
-        ):
-            exec(compile(ast.Module([noeud], []), str(APP), "exec"), ns)
+    for fichier in sorted(PAQUET.glob("*.py")):
+        arbre = ast.parse(fichier.read_text(encoding="utf-8"))
+        for noeud in arbre.body:
+            if isinstance(noeud, ast.FunctionDef) and noeud.name in FONCTIONS:
+                noeud.decorator_list = []  # pas de cache Streamlit hors interface
+                exec(compile(ast.Module([noeud], []), str(fichier), "exec"), ns)
+                trouvees.add(noeud.name)
+            elif isinstance(noeud, ast.Assign) and any(
+                isinstance(c, ast.Name) and c.id in CONSTANTES for c in noeud.targets
+            ):
+                exec(compile(ast.Module([noeud], []), str(fichier), "exec"), ns)
     manquantes = FONCTIONS - trouvees
     if manquantes:
-        raise RuntimeError(f"Fonctions introuvables dans app.py : {sorted(manquantes)}")
+        raise RuntimeError(f"Fonctions introuvables dans preditrade/ : {sorted(manquantes)}")
     # Un actif suivi par plusieurs utilisateurs n'est téléchargé qu'une fois par passage
     ns["charger_donnees"] = functools.lru_cache(maxsize=256)(ns["charger_donnees"])
     return ns, st
