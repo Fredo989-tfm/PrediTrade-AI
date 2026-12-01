@@ -7,6 +7,19 @@ import plotly.graph_objects as go, hmac
 import time
 import bcrypt
 cookie_manager = stx.CookieManager()
+
+
+
+def _usd(valeur, decimales=2, signe=False):
+    """Montant au format français : 10 000,00 $"""
+    try:
+        valeur = float(valeur)
+    except (TypeError, ValueError):
+        return "—"
+    texte = f"{valeur:+,.{decimales}f}" if signe else f"{valeur:,.{decimales}f}"
+    return texte.replace(",", " ").replace(".", ",") + " $"
+
+
 APP_VERSION="5.0.0"
 
 FICHIER_LOGO = "IMG-20260810-WA1501.jpg"
@@ -4285,7 +4298,7 @@ if not st.session_state.get("logged_in", False):
         st.stop()
 
     if st.session_state.pop("reset_succes", False):
-        st.success("✅ Mot de passe modifié. Tu peux te connecter avec ton nouveau mot de passe.")
+        st.success("Mot de passe modifié. Tu peux te connecter avec ton nouveau mot de passe.")
 
     # ÉCRAN DE VÉRIFICATION PAR CODE
     if st.session_state.get("otp_en_attente", False):
@@ -5610,7 +5623,7 @@ if menu == "🧠 Analyse IA Pro":
             _deja_faites = analyses_du_jour(st.session_state.get("user_email", ""))
         except Exception:
             _deja_faites = 0
-        st.caption(f"🆓 Version gratuite : {min(_deja_faites, _limite_gratuite)}/{_limite_gratuite} analyses utilisées aujourd'hui.")
+        st.caption(f"Version gratuite : {min(_deja_faites, _limite_gratuite)}/{_limite_gratuite} analyses utilisées aujourd'hui.")
 
     if st.button(
         "Lancer l'analyse",
@@ -5621,12 +5634,12 @@ if menu == "🧠 Analyse IA Pro":
 
         if _limite_gratuite is not None and _deja_faites >= _limite_gratuite:
             st.warning(
-                f"🔒 Tu as utilisé tes {_limite_gratuite} analyses gratuites du jour. "
+                f"Tu as utilisé tes {_limite_gratuite} analyses gratuites du jour. "
                 "Reviens demain ou passe Premium pour des analyses illimitées."
             )
             st.stop()
 
-        with st.spinner("🤖 PrediTrade AI analyse..."):
+        with st.spinner("PrediTrade AI analyse..."):
 
             # ============================================================
             # ANALYSE PRINCIPALE
@@ -5640,7 +5653,7 @@ if menu == "🧠 Analyse IA Pro":
             if df.empty:
 
                 st.error(
-                    f"❌ Impossible de récupérer les données pour {name}"
+                    f"Impossible de récupérer les données pour {name}"
                 )
                 st.stop()
 
@@ -6419,7 +6432,7 @@ if menu == "🧠 Analyse IA Pro":
                 else:
 
                     st.warning(
-                        "⚠️ Aucun pattern graphique "
+                        "Aucun pattern graphique "
                         "suffisamment fiable n'a été identifié "
                         "sur la structure récente."
                     )
@@ -6689,7 +6702,7 @@ if menu == "🧠 Analyse IA Pro":
                     ):
 
                         st.success(
-                            f"🟢 **Confluence confirmée :** "
+                            f"**Confluence confirmée :** "
                             f"le pattern **{pattern_principal['pattern']}** "
                             f"et le MTF présentent un biais "
                             f"**{biais_tf.lower()}**."
@@ -6701,14 +6714,14 @@ if menu == "🧠 Analyse IA Pro":
                     ):
 
                         st.warning(
-                            f"🟡 **Confluence contradictoire :** "
+                            f"**Confluence contradictoire :** "
                             f"le pattern **{pattern_principal['pattern']}** "
                             f"est **{direction_pattern.lower()}**, "
                             f"tandis que le MTF est **{biais_tf.lower()}**."
                         )
 
                 st.info(
-                    f"🎯 **Décision finale PrediTrade AI : "
+                    f"**Décision finale PrediTrade AI : "
                     f"{signal_final} — {score:.1f}/100**"
         )
                             # ============================================================
@@ -6792,7 +6805,7 @@ if menu == "🧠 Analyse IA Pro":
             # ============================================================
 
             st.success(
-                f"✅ Analyse terminée — {name}"
+                f"Analyse terminée — {name}"
             )
 
             # ============================================================
@@ -6916,7 +6929,7 @@ if menu == "🧠 Analyse IA Pro":
                 else:
 
                     st.warning(
-                        "⚠️ Aucune timeframe exploitable n'a pu être analysée."
+                        "Aucune timeframe exploitable n'a pu être analysée."
                     )
 
                 # ============================================================
@@ -6926,7 +6939,7 @@ if menu == "🧠 Analyse IA Pro":
                 if biais_tf == "Haussier":
 
                     st.success(
-                        f"🟢 Concordance multi-timeframe "
+                        f"Concordance multi-timeframe "
                         f"{concordance_tf} : le biais dominant est "
                         f"haussier sur {force_tf}% des périodes analysées."
                     )
@@ -6934,7 +6947,7 @@ if menu == "🧠 Analyse IA Pro":
                 elif biais_tf == "Baissier":
 
                     st.error(
-                        f"🔴 Concordance multi-timeframe "
+                        f"Concordance multi-timeframe "
                         f"{concordance_tf} : le biais dominant est "
                         f"baissier sur {force_tf}% des périodes analysées."
                     )
@@ -6942,7 +6955,7 @@ if menu == "🧠 Analyse IA Pro":
                 else:
 
                     st.warning(
-                        "🟡 Les différentes périodes présentent "
+                        "Les différentes périodes présentent "
                         "des signaux mixtes. La confirmation "
                         "multi-timeframe est limitée."
                     )
@@ -6958,7 +6971,7 @@ if menu == "🧠 Analyse IA Pro":
             if plan["statut"] == "NO_TRADE":
 
                 st.info(
-                    "🟡 Aucun trade recommandé : les conditions "
+                    "Aucun trade recommandé : les conditions "
                     "actuelles ne sont pas suffisamment claires."
                 )
 
@@ -6999,7 +7012,7 @@ if menu == "🧠 Analyse IA Pro":
                 )
 
                 st.caption(
-                    f"⚠️ Plan basé sur la technique "
+                    f"Plan basé sur la technique "
                     f"**{strategie['nom']}** avec un biais "
                     f"**{strategie['biais']}**."
                 )
@@ -7016,7 +7029,7 @@ if menu == "🧠 Analyse IA Pro":
 
             c1.metric(
                 "Risque $",
-                f"${risque_info['risque_montant']:.2f}"
+                f"{_usd(risque_info['risque_montant'], 2)}"
             )
 
             c2.metric(
@@ -7468,7 +7481,7 @@ if menu == "🧠 Analyse IA Pro":
                 if rsi > 70:
 
                     st.warning(
-                        f"🟢 Signal fortement haussier "
+                        f"Signal fortement haussier "
                         f"({score}/100), mais le RSI à "
                         f"{rsi:.1f} indique une zone de surachat."
                     )
@@ -7476,35 +7489,35 @@ if menu == "🧠 Analyse IA Pro":
                 else:
 
                     st.success(
-                        f"🟢 Configuration haussière forte : "
+                        f"Configuration haussière forte : "
                         f"{score}/100."
                     )
 
             elif score >= 70:
 
                 st.success(
-                    f"🟢 Configuration haussière : "
+                    f"Configuration haussière : "
                     f"{score}/100."
                 )
 
             elif score >= 55:
 
                 st.info(
-                    f"🟡 Configuration neutre : "
+                    f"Configuration neutre : "
                     f"{score}/100."
                 )
 
             elif score >= 40:
 
                 st.warning(
-                    f"🟠 Configuration prudente : "
+                    f"Configuration prudente : "
                     f"{score}/100."
                 )
 
             else:
 
                 st.error(
-                    f"🔴 Configuration baissière : "
+                    f"Configuration baissière : "
                     f"{score}/100."
                 )
 
@@ -7612,8 +7625,8 @@ elif menu == "🔍 Scanner intelligent":
 
     st.title("Scanner intelligent")
     if not (st.session_state.get("is_premium") or reglage_bool("gratuit_scanner")):
-        st.warning("🔒 Le scanner intelligent est réservé aux membres Premium.")
-        st.info("Passe Premium depuis la page « ⚙️ Paiement » pour y accéder.")
+        st.warning("Le scanner intelligent est réservé aux membres Premium.")
+        st.info("Passe Premium depuis la page « Abonnement » pour y accéder.")
         st.stop()
     st.caption(
         "Décrivez votre recherche en langage naturel. "
@@ -8038,7 +8051,7 @@ elif menu == "🔍 Scanner intelligent":
         # =====================================================
 
         with st.spinner(
-            "🔎 Analyse complète des marchés..."
+            "Analyse complète des marchés..."
         ):
 
             for cat, assets in categories_a_scanner:
@@ -8262,7 +8275,7 @@ elif menu == "🔍 Scanner intelligent":
         else:
 
             st.success(
-                f"🔥 {len(results)} opportunité(s) détectée(s)"
+                f"{len(results)} opportunité(s) détectée(s)"
             )
 
             st.caption(
@@ -8337,23 +8350,23 @@ elif menu == "🔍 Scanner intelligent":
                         )
 
                     st.write(
-                        f"📈 **Signal :** {r['Signal']}"
+                        f"**Signal :** {r['Signal']}"
                     )
 
                     st.write(
-                        f"🧠 **Technique :** {r['Technique']}"
+                        f"**Technique :** {r['Technique']}"
                     )
 
                     st.write(
-                        f"🎯 **Approche :** {r['Approche']}"
+                        f"**Approche :** {r['Approche']}"
                     )
 
                     st.write(
-                        f"⚡ **Levier :** {r['Levier']}"
+                        f"**Levier :** {r['Levier']}"
                     )
 
                     st.write(
-                        f"🚨 **Priorité :** {r['Priorité']}"
+                        f"**Priorité :** {r['Priorité']}"
                     )
 
                     st.divider()
@@ -8403,7 +8416,7 @@ elif menu == "🔍 Scanner intelligent":
                     if r["Raison"]:
 
                         st.info(
-                            f"💡 **Pourquoi cette opportunité ?** "
+                            f"**Pourquoi cette opportunité ?** "
                             f"{r['Raison']}"
          )
 elif menu=="⚖️ Comparaison":
@@ -8463,9 +8476,9 @@ elif menu=="💼 Portefeuille":
     total = st.session_state.cash + valeur_positions
     performance = total - CAPITAL_DEMO_INITIAL
     c1, c2, c3 = st.columns(3)
-    c1.metric("Liquidités", f"${st.session_state.cash:,.2f}")
-    c2.metric("Positions", f"${valeur_positions:,.2f}")
-    c3.metric("Valeur totale", f"${total:,.2f}", f"{performance:+,.2f} $ ({performance / CAPITAL_DEMO_INITIAL * 100:+.2f} %)")
+    c1.metric("Liquidités", f"{_usd(st.session_state.cash, 2)}")
+    c2.metric("Positions", f"{_usd(valeur_positions, 2)}")
+    c3.metric("Valeur totale", f"{_usd(total, 2)}", f"{_usd(performance, 2, True)} ({performance / CAPITAL_DEMO_INITIAL * 100:+.2f} %)")
 
     st.subheader("Mes positions")
     if lignes:
@@ -8489,7 +8502,7 @@ elif menu=="💼 Portefeuille":
         elif acheter:
             montant = prix * qty
             if montant > st.session_state.cash:
-                st.error(f"Liquidités insuffisantes : il faut ${montant:,.2f}.")
+                st.error(f"Liquidités insuffisantes : il faut {_usd(montant, 2)}.")
             else:
                 pos = portefeuille.get(name, {"qty": 0.0, "pru": 0.0, "cat": cat})
                 nouvelle_qty = pos["qty"] + qty
@@ -8506,7 +8519,7 @@ elif menu=="💼 Portefeuille":
                 except Exception as e:
                     print(f"Erreur sauvegarde du portefeuille : {e}")
                     st.warning("Achat effectué, mais il n'a pas pu être enregistré.")
-                st.session_state["port_message"] = f"Achat de {qty} {name} à ${prix:,.4f}."
+                st.session_state["port_message"] = f"Achat de {qty} {name} à {_usd(prix, 4)}."
                 st.rerun()
         else:
             pos = portefeuille.get(name)
@@ -8527,7 +8540,7 @@ elif menu=="💼 Portefeuille":
                 except Exception as e:
                     print(f"Erreur sauvegarde du portefeuille : {e}")
                     st.warning("Vente effectuée, mais elle n'a pas pu être enregistrée.")
-                st.session_state["port_message"] = f"Vente de {qty} {name} à ${prix:,.4f}."
+                st.session_state["port_message"] = f"Vente de {qty} {name} à {_usd(prix, 4)}."
                 st.rerun()
 
     st.subheader("Historique des opérations")
@@ -8578,7 +8591,7 @@ elif menu=="🛡️ Gestion du risque":
 
     st.metric(
         "Risque $",
-        f"${risque_usd:,.2f}"
+        f"{_usd(risque_usd, 2)}"
     )
 
     st.divider()
@@ -8623,7 +8636,7 @@ elif menu=="🛡️ Gestion du risque":
     if df_risk.empty:
 
         st.error(
-            f"❌ Impossible de récupérer les données pour {name_risk}"
+            f"Impossible de récupérer les données pour {name_risk}"
         )
 
     else:
@@ -8653,7 +8666,7 @@ elif menu=="🛡️ Gestion du risque":
             )
 
         if atr <= 0:
-            st.warning("⚠️ Volatilité insuffisante pour calculer le risque.")
+            st.warning("Volatilité insuffisante pour calculer le risque.")
         else:
 
             # =========================
@@ -8709,7 +8722,7 @@ elif menu=="🛡️ Gestion du risque":
 
             c2.metric(
                 "Risque maximum",
-                f"${risque_usd:,.2f}"
+                f"{_usd(risque_usd, 2)}"
             )
 
             c3.metric(
@@ -8759,7 +8772,7 @@ elif menu=="🛡️ Gestion du risque":
 
             c1.metric(
                 "Position maximale",
-                f"${valeur_position:,.2f}"
+                f"{_usd(valeur_position, 2)}"
             )
 
             c2.metric(
@@ -8866,7 +8879,7 @@ elif menu=="📊 Backtest":
                 # --------------------------------------------
 
                 if df_bt.empty:
-                  st.error("❌ Aucune donnée historique disponible.")
+                  st.error("Aucune donnée historique disponible.")
                   st.warning(
                     "Le téléchargement des données a échoué. "
                     "Vérifiez la connexion aux sources Binance/Yahoo."
@@ -8878,7 +8891,7 @@ elif menu=="📊 Backtest":
                 elif len(df_bt) < 220:
 
                     st.warning(
-                        f"⚠️ Données insuffisantes : "
+                        f"Données insuffisantes : "
                         f"{len(df_bt)} bougies disponibles. "
                         f"Le moteur nécessite au moins 220 bougies."
                     )
@@ -8914,7 +8927,7 @@ elif menu=="📊 Backtest":
                     else:
 
                         st.success(
-                            "✅ Backtest terminé."
+                            "Backtest terminé."
                         )
 
                         # ====================================
@@ -8963,12 +8976,12 @@ elif menu=="📊 Backtest":
 
                         a.metric(
                             "Capital final",
-                            f"${capital_final:,.2f}"
+                            f"{_usd(capital_final, 2)}"
                         )
 
                         b.metric(
                             "Profit",
-                            f"${profit_total:,.2f}"
+                            f"{_usd(profit_total, 2)}"
                         )
 
                         c.metric(
@@ -9099,12 +9112,12 @@ elif menu=="📊 Backtest":
 
                         x3.metric(
                             "Meilleur trade",
-                            f"${resultat_bt['meilleur_trade']:,.2f}"
+                            f"{_usd(resultat_bt['meilleur_trade'], 2)}"
                         )
 
                         x4.metric(
                             "Pire trade",
-                            f"${resultat_bt['pire_trade']:,.2f}"
+                            f"{_usd(resultat_bt['pire_trade'], 2)}"
                         )
 
                         x5, x6, x7, x8 = st.columns(4)
@@ -9234,7 +9247,7 @@ elif menu=="📊 Backtest":
         except Exception as erreur:
 
             st.error(
-                "❌ Une erreur est survenue pendant le backtest."
+                "Une erreur est survenue pendant le backtest."
             )
 
             st.exception(erreur)
@@ -9246,7 +9259,7 @@ elif menu=="📚 Historique":
 
 elif menu=="🤖 Assistant IA":
     st.title("Assistant IA")
-    if not (st.session_state.is_premium or reglage_bool("gratuit_assistant_ia")): st.warning("🔒 Premium requis")
+    if not (st.session_state.is_premium or reglage_bool("gratuit_assistant_ia")): st.warning("Premium requis")
     else:
         q=st.text_area("Question")
         if st.button("Envoyer"):
@@ -9296,7 +9309,7 @@ elif menu=="🔔 Alertes":
     if st.button("Lancer le radar", use_container_width=True):
 
         if not choisis:
-            st.warning("⚠️ Sélectionne au moins un actif.")
+            st.warning("Sélectionne au moins un actif.")
 
         else:
 
@@ -9309,7 +9322,7 @@ elif menu=="🔔 Alertes":
                 "Très élevée": 3
             }
 
-            with st.spinner("🧠 Analyse intelligente des marchés..."):
+            with st.spinner("Analyse intelligente des marchés..."):
 
                 for nom in choisis:
 
@@ -9431,7 +9444,7 @@ elif menu=="🔔 Alertes":
                 )
 
                 st.success(
-                    f"🚨 {len(res)} opportunité(s) détectée(s)"
+                    f"{len(res)} opportunité(s) détectée(s)"
                 )
 
                 # =====================================================
@@ -9475,7 +9488,7 @@ elif menu=="🔔 Alertes":
                         f"**Signal :** {alerte['Signal']}"
                     )
                     st.write(
-                        f"📊 **État de l'alerte :** {alerte.get('État', '🆕 NOUVELLE')}"
+                        f"**État de l'alerte :** {alerte.get('État', '🆕 NOUVELLE')}"
                     )
                     if alerte.get("État") in ("📈 RENFORCÉE", "📉 AFFAIBLIE"):
                        st.caption(
@@ -9491,49 +9504,49 @@ elif menu=="🔔 Alertes":
                       f"**Stratégie :** {alerte['Stratégie']}"
                     ) 
                     st.write(
-                      f"🧠 **Approche :** {alerte['Approche']}"
+                      f"**Approche :** {alerte['Approche']}"
                     )
                     st.write(
-                      f"⚡ **Levier :** {alerte.get('Levier', '0x')}"
+                      f"**Levier :** {alerte.get('Levier', '0x')}"
                     )
                     st.write(
-                      f"🚨 **Urgence :** {alerte.get('Urgence', '🟢 SURVEILLANCE')}"
+                      f"**Urgence :** {alerte.get('Urgence', '🟢 SURVEILLANCE')}"
                     )
                     st.info(
-                      f"🧠 **Pourquoi cette approche ?** {alerte['Raison approche']}"
+                      f"**Pourquoi cette approche ?** {alerte['Raison approche']}"
                    )
                    
                     st.write(
-                     f"🏅 **Niveau :** {alerte['Niveau approche']}"
+                     f"**Niveau :** {alerte['Niveau approche']}"
                    )
                     st.markdown("### Plan de trade")
                     p1, p2, p3, p4 = st.columns(4)
                     with p1:
                       st.metric(
                           "Entrée",
-                          f"${alerte['Entrée']:,.4f}"
+                          f"{_usd(alerte['Entrée'], 4)}"
                       )
 
                     with p2:
                       st.metric(
                           "Stop Loss",
-                          f"${alerte['Stop Loss']:,.4f}"
+                          f"{_usd(alerte['Stop Loss'], 4)}"
                       )
 
                     with p3:
                       st.metric(
                           "TP1",
-                          f"${alerte['TP1']:,.4f}"
+                          f"{_usd(alerte['TP1'], 4)}"
                       )
 
                     with p4:
                       st.metric(
                           "TP2",
-                          f"${alerte['TP2']:,.4f}"
+                          f"{_usd(alerte['TP2'], 4)}"
                       )
 
                 st.write(
-                      f"🎯 **TP3 :** ${alerte['TP3']:,.4f}"
+                      f"**TP3 :** {_usd(alerte['TP3'], 4)}"
                   )
 
                 # =====================================================
@@ -9551,7 +9564,7 @@ elif menu=="🔔 Alertes":
             else:
 
                 st.info(
-                    "🔎 Aucune opportunité ne respecte actuellement "
+                    "Aucune opportunité ne respecte actuellement "
                     "les critères sélectionnés."
           )
 elif menu == "🔔 Notifications":
@@ -9683,7 +9696,7 @@ elif menu == "🔔 Notifications":
         if nouvelles_alertes:
 
             st.success(
-                f"✅ {len(nouvelles_alertes)} alerte(s) détectée(s)"
+                f"{len(nouvelles_alertes)} alerte(s) détectée(s)"
             )
 
             st.rerun()
@@ -9803,17 +9816,17 @@ elif menu == "🔔 Notifications":
 
                 with info1:
                     st.write(
-                        f"🚨 **Priorité :** {niveau}"
+                        f"**Priorité :** {niveau}"
                     )
 
                 with info2:
                     st.write(
-                        f"📊 **État :** {etat}"
+                        f"**État :** {etat}"
                     )
 
                 with info3:
                     st.write(
-                        f"🏅 **Qualité :** {qualite}/100"
+                        f"**Qualité :** {qualite}/100"
                     )
 
                 st.divider()
@@ -9823,29 +9836,29 @@ elif menu == "🔔 Notifications":
                 with detail1:
 
                     st.write(
-                        f"🧠 **Technique :** {technique}"
+                        f"**Technique :** {technique}"
                     )
 
                     st.write(
-                        f"🎯 **Approche :** {approche}"
+                        f"**Approche :** {approche}"
                     )
 
                 with detail2:
 
                     st.write(
-                        f"⚡ **Levier :** {levier}"
+                        f"**Levier :** {levier}"
                     )
 
                     if variation:
                         st.write(
-                            f"📈 **Variation :** "
+                            f"**Variation :** "
                             f"{variation:+.0f} points"
                         )
 
                 if raison:
 
                     st.info(
-                        f"💡 **Analyse PrediTrade :** {raison}"
+                        f"**Analyse PrediTrade :** {raison}"
                     )
 
     # =========================================================
@@ -9894,27 +9907,27 @@ elif menu=="⚙️ Paiement":
 
         if en_attente:
             st.info(
-                "📱 Un paiement est en attente. Valide-le sur ton téléphone "
+                "Un paiement est en attente. Valide-le sur ton téléphone "
                 "(composer le code reçu ou confirmer la notification), puis clique sur Vérifier."
             )
             if st.button("Vérifier mon paiement", type="primary", use_container_width=True):
                 with st.spinner("Vérification auprès de CamPay..."):
                     if verifier_paiements_en_attente(email_courant):
-                        st.success("✅ Paiement confirmé ! Ton compte est maintenant Premium.")
+                        st.success("Paiement confirmé ! Ton compte est maintenant Premium.")
                         st.balloons()
                     else:
                         restants = paiements_en_attente(email_courant)
                         if restants:
-                            st.warning("⏳ Paiement toujours en attente de confirmation.")
+                            st.warning("Paiement toujours en attente de confirmation.")
                         else:
-                            st.error("❌ Le paiement a échoué ou a été annulé. Tu peux réessayer.")
+                            st.error("Le paiement a échoué ou a été annulé. Tu peux réessayer.")
             st.divider()
 
         prix_premium = str(reglage_int("premium_prix_xaf"))
         duree_premium = reglage_int("premium_duree_jours")
         fin_premium = st.session_state.get("premium_until")
         if st.session_state.get("is_premium") and fin_premium and not trial_active():
-            st.success(f"✅ Premium actif jusqu'au {fin_premium.strftime('%d/%m/%Y')}. Un nouveau paiement prolonge l'abonnement.")
+            st.success(f"Premium actif jusqu'au {fin_premium.strftime('%d/%m/%Y')}. Un nouveau paiement prolonge l'abonnement.")
         if True:
             st.write(f"Abonnement Premium : **{prix_premium} XAF pour {duree_premium} jours**")
             numero = st.text_input("Numéro Mobile Money (MTN ou Orange)", placeholder="2376XXXXXXXX")
@@ -9937,10 +9950,10 @@ elif menu=="⚙️ Paiement":
                         reference = res.get("reference") if isinstance(res, dict) else None
                         if not reference:
                             message = res.get("message", "Erreur inconnue") if isinstance(res, dict) else "Erreur inconnue"
-                            st.error(f"❌ Paiement refusé : {message}")
+                            st.error(f"Paiement refusé : {message}")
                         else:
                             enregistrer_paiement(reference, ext, email_courant, prix_premium)
-                            st.info("📱 Confirme le paiement sur ton téléphone. Vérification automatique pendant 1 minute...")
+                            st.info("Confirme le paiement sur ton téléphone. Vérification automatique pendant 1 minute...")
                             statut = "PENDING"
                             barre = st.progress(0)
                             for i in range(12):
@@ -9950,13 +9963,13 @@ elif menu=="⚙️ Paiement":
                                 if statut != "PENDING":
                                     break
                             if statut == "SUCCESSFUL":
-                                st.success("✅ Paiement confirmé ! Ton compte est maintenant Premium.")
+                                st.success("Paiement confirmé ! Ton compte est maintenant Premium.")
                                 st.balloons()
                             elif statut == "FAILED":
-                                st.error("❌ Le paiement a échoué ou a été annulé.")
+                                st.error("Le paiement a échoué ou a été annulé.")
                             else:
                                 st.warning(
-                                    "⏳ Pas encore de confirmation. Si tu as validé sur ton téléphone, "
+                                    "Pas encore de confirmation. Si tu as validé sur ton téléphone, "
                                     "reviens sur cette page et clique sur « Vérifier mon paiement »."
                                 )
                     except Exception as e:
@@ -9979,7 +9992,7 @@ elif menu=="🔗 Connexions aux plateformes":
 
     with c1:
         st.info(
-            "🔐 Connexion sécurisée\n\n"
+            "Connexion sécurisée\n\n"
             "PrediTrade demandera uniquement les autorisations nécessaires.\n"
             "🚫 Aucun retrait\n"
             "🚫 Aucun transfert"
@@ -9994,7 +10007,7 @@ elif menu=="🔗 Connexions aux plateformes":
             use_container_width=True
         ):
             st.session_state["binance_connection_started"] = True
-            st.info("🔄 Préparation de la connexion Binance...")
+            st.info("Préparation de la connexion Binance...")
 
     # ==============================
     # ÉTAT DE LA CONNEXION
@@ -10023,10 +10036,10 @@ elif menu=="🔗 Connexions aux plateformes":
     c1, c2 = st.columns(2)
 
     with c1:
-        st.info("🔵 Bybit\n\nBientôt disponible")
+        st.info("Bybit\n\nBientôt disponible")
 
     with c2:
-        st.info("⚫ OKX\n\nBientôt disponible")
+        st.info("OKX\n\nBientôt disponible")
 
 # ============================================================
 # 👤 MON PROFIL
@@ -10046,23 +10059,23 @@ if menu == "👤 Mon profil":
     if premium_actif(infos):
         if fin_premium:
             jours_restants = max(0, (fin_premium - datetime.now()).days)
-            st.success(f"⭐ Premium jusqu'au {fin_premium.strftime('%d/%m/%Y')} ({jours_restants} jours restants)")
+            st.success(f"Premium jusqu'au {fin_premium.strftime('%d/%m/%Y')} ({jours_restants} jours restants)")
         else:
-            st.success("⭐ Premium actif")
+            st.success("Premium actif")
     elif trial_active():
-        st.info(f"🚀 Essai Premium jusqu'au {st.session_state.trial_until.strftime('%d/%m/%Y à %H:%M')}")
+        st.info(f"Essai Premium jusqu'au {st.session_state.trial_until.strftime('%d/%m/%Y à %H:%M')}")
     else:
         limite = reglage_int("gratuit_analyses_par_jour")
         try:
             faites = analyses_du_jour(email_courant)
         except Exception:
             faites = 0
-        st.warning(f"🆓 Version gratuite : {min(faites, limite)}/{limite} analyses utilisées aujourd'hui")
+        st.warning(f"Version gratuite : {min(faites, limite)}/{limite} analyses utilisées aujourd'hui")
         if fin_premium and fin_premium <= datetime.now():
             st.caption(f"Ton Premium a expiré le {fin_premium.strftime('%d/%m/%Y')}.")
     st.caption(
         f"Premium : {reglage_int('premium_prix_xaf')} XAF pour {reglage_int('premium_duree_jours')} jours, "
-        "depuis la page « ⚙️ Paiement »."
+        "depuis la page « Abonnement »."
     )
 
     st.divider()
@@ -10081,7 +10094,7 @@ if menu == "👤 Mon profil":
             else:
                 try:
                     update_password(email_courant, nouveau)
-                    st.success("✅ Mot de passe modifié.")
+                    st.success("Mot de passe modifié.")
                 except Exception as e:
                     print(f"Erreur changement de mot de passe : {e}")
                     st.error("Impossible de changer le mot de passe. Réessaie.")
@@ -10096,7 +10109,7 @@ if menu == "👤 Mon profil":
             print(f"Erreur suppression des sessions : {e}")
         # Cette session-ci obtiendra un nouveau jeton au prochain affichage
         st.session_state.pop("session_token", None)
-        st.success("✅ Tous les autres appareils ont été déconnectés.")
+        st.success("Tous les autres appareils ont été déconnectés.")
 
 # ============================================================
 # 🛠️ BACK-OFFICE (administrateurs uniquement)
