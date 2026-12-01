@@ -330,8 +330,36 @@ div[data-testid="stExpander"] details {
 .pt-offer div { color: #A7C8C2; font-size: 13px; line-height: 1.5; margin-top: 3px; }
 .pt-auth-foot { text-align: center; font-size: 12px; line-height: 1.5; color: var(--pt-muted); margin-top: 22px; }
 
+/* ---------- MENU MOBILE ---------- */
+.st-key-pt_nav_mobile { display: none; }
+/* Bouton d'ouverture de la barre latérale, bien visible */
+[data-testid="stExpandSidebarButton"], [data-testid="stSidebarCollapsedControl"] button {
+    background: var(--pt-surface-2) !important;
+    border: 1px solid var(--pt-border) !important;
+    border-radius: 9px !important;
+    color: var(--pt-accent) !important;
+}
+
 /* ---------- MOBILE ---------- */
 @media (max-width: 768px) {
+    .st-key-pt_nav_mobile { display: block; margin-top: 1.2rem; }
+    .st-key-pt_nav_mobile div[data-baseweb="select"] > div {
+        border-color: #2A5A53 !important; min-height: 46px; font-weight: 600;
+    }
+    /* En-tête compact : section masquée, contrôles côte à côte */
+    .st-key-pt_entete [data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; gap: 8px !important; }
+    .st-key-pt_entete [data-testid="stColumn"] { width: auto !important; flex: 0 1 auto !important; min-width: 0 !important; }
+    .st-key-pt_entete [data-testid="stColumn"]:first-child { display: none !important; }
+    .st-key-pt_entete [data-testid="stColumn"]:last-child { flex: 1 1 100% !important; }
+    .pt-user-chip { min-height: 0; }
+    /* Indicateurs en grille 2 × 2 */
+    .st-key-pt_kpis [data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; gap: 10px !important; }
+    .st-key-pt_kpis [data-testid="stColumn"] {
+        flex: 1 1 calc(50% - 5px) !important; width: calc(50% - 5px) !important; min-width: calc(50% - 5px) !important;
+    }
+    .pt-card { padding: 12px 13px; }
+    .pt-kpi-value { font-size: 18px !important; }
+    .pt-kpi-sub { font-size: 11px; }
     .block-container {
         padding-left: 1rem !important;
         padding-right: 1rem !important;
@@ -5133,55 +5161,75 @@ menu = st.session_state.page_active
 # =========================================================
 # EN-TÊTE — MODE DE COMPTE, NIVEAU D'AFFICHAGE, UTILISATEUR
 # =========================================================
-_h_titre, _h_mode, _h_niveau, _h_user = st.columns([3.2, 1.5, 1.9, 2.2], vertical_alignment="center")
+# Menu compact, visible uniquement sur téléphone (la barre latérale y est repliée)
+_pages_mobile = [(cle, f"{titre.title()} · {libelle}")
+                 for titre, items in _sections_nav for libelle, _, cle in items]
+_libelles_mobile = dict(_pages_mobile)
 
-with _h_titre:
-    _section_active = next(
-        (titre for titre, items in _sections_nav if any(c == menu for _, _, c in items)), ""
-    )
-    st.markdown(
-        f'<div style="font-size:12px;font-weight:600;letter-spacing:0.08em;color:#8D9AA8">'
-        f'{_section_active} · {TITRES_PAGES.get(menu, "").upper()}</div>'
-        f'<div style="font-size:13px;color:#8D9AA8;margin-top:2px">'
-        f'{datetime.now().strftime("%d/%m/%Y")}</div>',
-        unsafe_allow_html=True,
-    )
+def _changer_page_mobile():
+    st.session_state.page_active = st.session_state.nav_mobile_select
 
-with _h_mode:
-    _choix_mode = st.segmented_control(
-        "Mode de compte",
-        ["Démo", "Réel"],
-        default="Démo" if st.session_state.mode_demo else "Réel",
-        key="entete_mode_compte",
+st.session_state.nav_mobile_select = st.session_state.page_active
+with st.container(key="pt_nav_mobile"):
+    st.selectbox(
+        "Menu",
+        [cle for cle, _ in _pages_mobile],
+        format_func=lambda cle: _libelles_mobile.get(cle, cle),
+        key="nav_mobile_select",
+        on_change=_changer_page_mobile,
         label_visibility="collapsed",
     )
-    if _choix_mode:
-        st.session_state.mode_demo = (_choix_mode == "Démo")
 
-with _h_niveau:
-    _choix_niveau = st.segmented_control(
-        "Niveau d'affichage",
-        ["Débutant", "Expert"],
-        default=st.session_state.niveau_affichage,
-        key="entete_niveau",
-        label_visibility="collapsed",
-    )
-    if _choix_niveau:
-        st.session_state.niveau_affichage = _choix_niveau
+with st.container(key="pt_entete"):
+    _h_titre, _h_mode, _h_niveau, _h_user = st.columns([3.2, 1.5, 1.9, 2.2], vertical_alignment="center")
 
-with _h_user:
-    _email = st.session_state.get("user_email", "") or ""
-    _pseudo = html.escape(_email.split("@")[0] or "Trader")
-    _premium = st.session_state.get("is_premium", False) or trial_active()
-    _badge = (
-        '<span class="pt-badge">PREMIUM</span>' if _premium
-        else '<span class="pt-badge pt-badge-free">GRATUIT</span>'
-    )
-    st.markdown(
-        f'<div class="pt-user-chip"><span class="pt-avatar">{_pseudo[:1].upper()}</span>'
-        f'{_pseudo} {_badge}</div>',
-        unsafe_allow_html=True,
-    )
+    with _h_titre:
+        _section_active = next(
+            (titre for titre, items in _sections_nav if any(c == menu for _, _, c in items)), ""
+        )
+        st.markdown(
+            f'<div style="font-size:12px;font-weight:600;letter-spacing:0.08em;color:#8D9AA8">'
+            f'{_section_active} · {TITRES_PAGES.get(menu, "").upper()}</div>'
+            f'<div style="font-size:13px;color:#8D9AA8;margin-top:2px">'
+            f'{datetime.now().strftime("%d/%m/%Y")}</div>',
+            unsafe_allow_html=True,
+        )
+
+    with _h_mode:
+        _choix_mode = st.segmented_control(
+            "Mode de compte",
+            ["Démo", "Réel"],
+            default="Démo" if st.session_state.mode_demo else "Réel",
+            key="entete_mode_compte",
+            label_visibility="collapsed",
+        )
+        if _choix_mode:
+            st.session_state.mode_demo = (_choix_mode == "Démo")
+
+    with _h_niveau:
+        _choix_niveau = st.segmented_control(
+            "Niveau d'affichage",
+            ["Débutant", "Expert"],
+            default=st.session_state.niveau_affichage,
+            key="entete_niveau",
+            label_visibility="collapsed",
+        )
+        if _choix_niveau:
+            st.session_state.niveau_affichage = _choix_niveau
+
+    with _h_user:
+        _email = st.session_state.get("user_email", "") or ""
+        _pseudo = html.escape(_email.split("@")[0] or "Trader")
+        _premium = st.session_state.get("is_premium", False) or trial_active()
+        _badge = (
+            '<span class="pt-badge">PREMIUM</span>' if _premium
+            else '<span class="pt-badge pt-badge-free">GRATUIT</span>'
+        )
+        st.markdown(
+            f'<div class="pt-user-chip"><span class="pt-avatar">{_pseudo[:1].upper()}</span>'
+            f'{_pseudo} {_badge}</div>',
+            unsafe_allow_html=True,
+        )
 
 st.markdown('<div class="pt-header-sep"></div>', unsafe_allow_html=True)
 
@@ -5257,36 +5305,37 @@ if menu == "📊 Tableau de bord":
         if not n.get("lu") and "URGENTE" in str(n.get("niveau", ""))
     )
 
-    k1, k2, k3, k4 = st.columns(4)
-    with k1:
-        if mode_demo:
+    with st.container(key="pt_kpis"):
+        k1, k2, k3, k4 = st.columns(4)
+        with k1:
+            if mode_demo:
+                st.markdown(_kpi(
+                    "Valeur du compte démo", _fmt_usd(total_tdb),
+                    f"{perf_pct_tdb:+.2f} % depuis le départ".replace(".", ","),
+                    classe_sous="pt-up" if perf_tdb >= 0 else "pt-down",
+                ), unsafe_allow_html=True)
+            else:
+                st.markdown(_kpi("Solde réel", "—", "Aucune plateforme connectée"), unsafe_allow_html=True)
+        with k2:
+            if mode_demo:
+                st.markdown(_kpi(
+                    "Résultat global", _fmt_usd(perf_tdb, signe=True),
+                    f"{len(portefeuille_tdb)} position(s) ouverte(s)",
+                    classe_valeur="pt-up" if perf_tdb >= 0 else "pt-down",
+                ), unsafe_allow_html=True)
+            else:
+                st.markdown(_kpi("Résultat", "—", "Disponible après connexion"), unsafe_allow_html=True)
+        with k3:
             st.markdown(_kpi(
-                "Valeur du compte démo", _fmt_usd(total_tdb),
-                f"{perf_pct_tdb:+.2f} % depuis le départ".replace(".", ","),
-                classe_sous="pt-up" if perf_tdb >= 0 else "pt-down",
+                "Analyses réalisées", str(len(historique)),
+                "Illimitées avec Premium" if not st.session_state.get("is_premium") else "Compte Premium",
             ), unsafe_allow_html=True)
-        else:
-            st.markdown(_kpi("Solde réel", "—", "Aucune plateforme connectée"), unsafe_allow_html=True)
-    with k2:
-        if mode_demo:
+        with k4:
             st.markdown(_kpi(
-                "Résultat global", _fmt_usd(perf_tdb, signe=True),
-                f"{len(portefeuille_tdb)} position(s) ouverte(s)",
-                classe_valeur="pt-up" if perf_tdb >= 0 else "pt-down",
+                "Alertes non lues", str(non_lues_tdb),
+                f"{urgentes_tdb} urgente(s) à consulter" if urgentes_tdb else "Rien d'urgent",
+                classe_sous="pt-warn" if urgentes_tdb else "",
             ), unsafe_allow_html=True)
-        else:
-            st.markdown(_kpi("Résultat", "—", "Disponible après connexion"), unsafe_allow_html=True)
-    with k3:
-        st.markdown(_kpi(
-            "Analyses réalisées", str(len(historique)),
-            "Illimitées avec Premium" if not st.session_state.get("is_premium") else "Compte Premium",
-        ), unsafe_allow_html=True)
-    with k4:
-        st.markdown(_kpi(
-            "Alertes non lues", str(non_lues_tdb),
-            f"{urgentes_tdb} urgente(s) à consulter" if urgentes_tdb else "Rien d'urgent",
-            classe_sous="pt-warn" if urgentes_tdb else "",
-        ), unsafe_allow_html=True)
 
     st.write("")
 
