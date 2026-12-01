@@ -31,7 +31,7 @@ def _app():
 def test_ecran_de_connexion():
     at = _app().run()
     assert not at.exception
-    assert "🔁 Mot de passe oublié" in at.radio[0].options
+    assert "Mot de passe oublié" in at.button_group(key="mode_auth").options
 
 
 def test_pages_connecte():
@@ -46,7 +46,11 @@ def test_pages_connecte():
     at.session_state["user_email"] = "test@preditrade.local"
     at.run()
     for page in PAGES:
-        at.sidebar.radio[0].set_value(page).run()
+        if page == "🔔 Notifications":
+            at.button(key="nav_🔔 Alertes").click().run()
+            at.button_group(key="vue_radar_alertes").set_value("Notifications").run()
+        else:
+            at.button(key=f"nav_{page}").click().run()
         assert not at.exception, f"Erreur sur la page {page} : {at.exception[0].value}"
 
 

@@ -1,4 +1,5 @@
 import streamlit as st, requests, hashlib, urllib.parse, pandas as pd, numpy as np
+import html, re
 import streamlit.components.v1 as components
 import extra_streamlit_components as stx
 from datetime import datetime, timedelta
@@ -7,592 +8,341 @@ import time
 import bcrypt
 cookie_manager = stx.CookieManager()
 APP_VERSION="5.0.0"
+
+FICHIER_LOGO = "IMG-20260810-WA1501.jpg"
+
+@st.cache_data(show_spinner=False)
+def logo_html(classe):
+    """Logo PrediTrade intégré en HTML ; carré « PT » si l'image est absente."""
+    try:
+        import base64, io
+        from PIL import Image
+        image = Image.open(FICHIER_LOGO).convert("RGB")
+        image.thumbnail((260, 260))
+        tampon = io.BytesIO()
+        image.save(tampon, format="JPEG", quality=85)
+        donnees = base64.b64encode(tampon.getvalue()).decode()
+        return f'<img class="{classe} pt-logo-img" src="data:image/jpeg;base64,{donnees}" alt="PrediTrade AI">'
+    except Exception:
+        return f'<div class="{classe}">PT</div>'
 import sqlite3
-# --- PWA PrediTrade IA - Activation Installation ---
+# --- PREDITRADE AI — THÈME DE L'INTERFACE ---
 st.markdown("""
 <style>
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap');
 
 /* =========================================================
-   PREDITRADE AI — TRADING TERMINAL UI
+   PREDITRADE AI — THÈME « TERMINAL SOBRE »
+   Couleurs : fond #0A0E13 · surfaces #111922 · bordures #1F2A36
+   Accent unique #2DD4BF · hausse #34D399 · baisse #F87171
    ========================================================= */
 
-/* ---------- GLOBAL ---------- */
+:root {
+    --pt-bg: #0A0E13;
+    --pt-sidebar: #0D131A;
+    --pt-surface: #111922;
+    --pt-surface-2: #16212C;
+    --pt-border: #1F2A36;
+    --pt-text: #E6EDF3;
+    --pt-text-2: #B6C2CF;
+    --pt-muted: #8D9AA8;
+    --pt-accent: #2DD4BF;
+    --pt-accent-ink: #04201C;
+    --pt-up: #34D399;
+    --pt-down: #F87171;
+    --pt-warn: #FBBF24;
+    --pt-mono: "IBM Plex Mono", ui-monospace, monospace;
+}
 
+/* ---------- BASE ---------- */
 .stApp {
-    background:
-        radial-gradient(circle at 15% 10%, rgba(0, 210, 160, 0.07), transparent 28%),
-        radial-gradient(circle at 85% 15%, rgba(40, 120, 255, 0.06), transparent 30%),
-        #080d12 !important;
-    color: #e8eef5 !important;
+    background: var(--pt-bg) !important;
+    color: var(--pt-text) !important;
 }
-
-html, body, [class*="css"] {
-    font-family: "Inter", "Segoe UI", sans-serif;
+html, body, .stApp, .stMarkdown, button, input, textarea, select {
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif !important;
 }
-
-.main {
+/* Les icônes Material de Streamlit gardent leur police */
+[data-testid="stIconMaterial"], .material-symbols-rounded {
+    font-family: "Material Symbols Rounded" !important;
+}
+header[data-testid="stHeader"] {
     background: transparent !important;
 }
-
-/* ---------- MAIN CONTENT ---------- */
-
 .block-container {
-    max-width: 1500px !important;
-    padding-top: 2rem !important;
+    max-width: 1320px !important;
+    padding-top: 1.6rem !important;
     padding-bottom: 3rem !important;
     padding-left: 2rem !important;
     padding-right: 2rem !important;
 }
+p, li { color: var(--pt-text-2); }
+a { color: #5EEAD4 !important; }
+hr { border-color: var(--pt-border) !important; }
 
-/* ---------- SIDEBAR ---------- */
+h1, h2, h3, h4 {
+    color: var(--pt-text) !important;
+    letter-spacing: -0.02em;
+}
+h1 { font-size: 1.6rem !important; font-weight: 700 !important; }
+h2 { font-size: 1.25rem !important; font-weight: 650 !important; }
+h3 { font-size: 1.05rem !important; font-weight: 600 !important; }
+h4 { font-size: 15px !important; font-weight: 600 !important; padding: 0 0 6px !important; }
+[data-testid="stCaptionContainer"], .stCaption { color: var(--pt-muted) !important; }
 
+/* ---------- BARRE LATÉRALE ---------- */
 section[data-testid="stSidebar"] {
-    background:
-        linear-gradient(
-            180deg,
-            #0b1118 0%,
-            #080d13 55%,
-            #070b10 100%
-        ) !important;
-
-    border-right: 1px solid rgba(255,255,255,0.07) !important;
+    background: var(--pt-sidebar) !important;
+    border-right: 1px solid var(--pt-border) !important;
 }
+section[data-testid="stSidebar"] > div { background: transparent !important; }
+section[data-testid="stSidebar"] .block-container,
+section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {
+    padding-top: 1rem !important;
+    padding-left: 0.9rem !important;
+    padding-right: 0.9rem !important;
+}
+section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: 0.15rem !important; }
 
-section[data-testid="stSidebar"] > div {
+.pt-brand { display: flex; align-items: center; gap: 10px; padding: 4px 6px 14px; }
+.pt-brand-logo {
+    width: 34px; height: 34px; border-radius: 9px;
+    background: var(--pt-accent); color: var(--pt-accent-ink);
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 14px; flex: none;
+}
+.pt-brand-name { color: var(--pt-text); font-weight: 700; font-size: 15px; line-height: 1.2; }
+.pt-brand-sub { color: var(--pt-muted); font-size: 11px; }
+
+.pt-nav-title {
+    font-size: 11px; font-weight: 600; letter-spacing: 0.08em;
+    color: var(--pt-muted); padding: 16px 10px 6px;
+}
+section[data-testid="stSidebar"] div[data-testid="stMarkdownContainer"] { margin-bottom: 0 !important; }
+section[data-testid="stSidebar"] div[data-testid="stElementContainer"]:has(.pt-nav-title) { height: auto !important; min-height: 36px; }
+
+/* Boutons de navigation : plats, alignés à gauche */
+section[data-testid="stSidebar"] .stButton > button {
+    justify-content: flex-start !important;
+    text-align: left !important;
     background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    color: var(--pt-text-2) !important;
+    font-weight: 500 !important;
+    min-height: 38px !important;
+    padding: 6px 10px !important;
+    border-radius: 8px !important;
+    transform: none !important;
 }
-
-section[data-testid="stSidebar"] .block-container {
-    padding-top: 1.2rem !important;
-    padding-left: 1rem !important;
-    padding-right: 1rem !important;
+section[data-testid="stSidebar"] .stButton > button > div { justify-content: flex-start !important; }
+section[data-testid="stSidebar"] .stButton > button:hover {
+    background: var(--pt-surface) !important;
+    color: var(--pt-text) !important;
 }
-/* ---------- PREDITRADE SIDEBAR BRAND ---------- */
-
-.pt-sidebar-brand {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 8px 4px 14px 4px;
-}
-
-.pt-logo {
-    width: 42px;
-    height: 42px;
-    border-radius: 12px;
-
-    display: flex;
-    align-items: center;
-    justify-content: center;
-
-    background: linear-gradient(135deg, #00d2a0, #087f68);
-
-    color: #ffffff;
-    font-size: 24px;
-    font-weight: 900;
-
-    box-shadow:
-        0 8px 22px rgba(0, 210, 160, 0.22);
-}
-
-.pt-brand-name {
-    color: #ffffff;
-    font-size: 17px;
-    font-weight: 800;
-    line-height: 1.1;
-}
-
-.pt-brand-sub {
-    color: #71808e;
-    font-size: 8px;
-    font-weight: 700;
-    letter-spacing: 1.2px;
-    margin-top: 4px;
-}
-
-.pt-user-card {
-    padding: 10px 12px;
-    margin-bottom: 10px;
-
-    background: rgba(255,255,255,0.025);
-
-    border: 1px solid rgba(255,255,255,0.06);
-    border-radius: 10px;
-}
-
-.pt-user-name {
-    color: #dce5ed;
-    font-size: 12px;
-    font-weight: 600;
-
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.pt-user-status {
-    color: #00d2a0;
-    font-size: 10px;
-    font-weight: 800;
-
-    margin-top: 5px;
-    letter-spacing: 0.8px;
-}
-
-.pt-wallet-card {
-    padding: 12px;
-    margin-bottom: 14px;
-
-    background:
-        linear-gradient(
-            135deg,
-            rgba(0,210,160,0.10),
-            rgba(0,210,160,0.025)
-        );
-
-    border: 1px solid rgba(0,210,160,0.14);
-    border-radius: 10px;
-}
-
-.pt-wallet-label {
-    color: #71808e;
-    font-size: 8px;
-    font-weight: 800;
-    letter-spacing: 1px;
-}
-
-.pt-wallet-value {
-    color: #ffffff;
-    font-size: 17px;
-    font-weight: 800;
-    margin-top: 4px;
-}
-
-.pt-section-title {
-    color: #566574;
-    font-size: 9px;
-    font-weight: 800;
-    letter-spacing: 1.4px;
-    margin: 8px 4px 5px 4px;
-}
-
-.pt-market-status {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-
-    color: #8b99a6;
-    font-size: 10px;
-    font-weight: 600;
-
-    padding: 5px 4px;
-}
-
-.pt-status-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-
-    background: #00d2a0;
-
-    box-shadow:
-        0 0 8px rgba(0,210,160,0.8);
-}
-
-.pt-version {
-    color: #414e5a;
-    font-size: 9px;
-    padding: 4px;
-}
-
-/* Sidebar text */
-
-section[data-testid="stSidebar"] label,
-section[data-testid="stSidebar"] p,
-section[data-testid="stSidebar"] span {
-    color: #b9c5d1 !important;
-}
-
-/* Sidebar radio */
-
-section[data-testid="stSidebar"] div[role="radiogroup"] {
-    gap: 5px !important;
-}
-
-section[data-testid="stSidebar"] div[role="radiogroup"] label {
-    background: rgba(255,255,255,0.025) !important;
-    border: 1px solid transparent !important;
-    border-radius: 10px !important;
-    padding: 9px 10px !important;
-    margin: 2px 0 !important;
-    transition: all 0.18s ease !important;
-}
-
-section[data-testid="stSidebar"] div[role="radiogroup"] label:hover {
-    background: rgba(0, 210, 160, 0.08) !important;
-    border-color: rgba(0, 210, 160, 0.18) !important;
-}
-
-/* Selected navigation item */
-
-section[data-testid="stSidebar"]
-div[role="radiogroup"]
-label:has(input:checked) {
-    background:
-        linear-gradient(
-            90deg,
-            rgba(0, 210, 160, 0.16),
-            rgba(0, 210, 160, 0.05)
-        ) !important;
-
-    border: 1px solid rgba(0, 210, 160, 0.30) !important;
-    box-shadow:
-        inset 3px 0 0 #00d2a0,
-        0 4px 14px rgba(0,0,0,0.18) !important;
-}
-
-section[data-testid="stSidebar"]
-div[role="radiogroup"]
-label:has(input:checked) span {
-    color: #ffffff !important;
-    font-weight: 700 !important;
-}
-
-/* ---------- HEADINGS ---------- */
-
-h1 {
-    color: #ffffff !important;
-    font-weight: 800 !important;
-    letter-spacing: -0.8px !important;
-}
-
-h2 {
-    color: #f5f8fb !important;
-    font-weight: 750 !important;
-    letter-spacing: -0.4px !important;
-}
-
-h3 {
-    color: #dce5ed !important;
-    font-weight: 700 !important;
-}
-
-/* ---------- TEXT ---------- */
-
-p, li {
-    color: #b8c4cf;
-}
-
-small {
-    color: #82909e !important;
-}
-
-/* ---------- CARDS / CONTAINERS ---------- */
-
-div[data-testid="stVerticalBlockBorderWrapper"] {
-    background:
-        linear-gradient(
-            145deg,
-            rgba(18, 27, 36, 0.96),
-            rgba(10, 16, 23, 0.96)
-        ) !important;
-
-    border: 1px solid rgba(255,255,255,0.065) !important;
-    border-radius: 16px !important;
-
-    box-shadow:
-        0 12px 35px rgba(0,0,0,0.22),
-        inset 0 1px 0 rgba(255,255,255,0.025) !important;
-}
-
-/* ---------- METRICS ---------- */
-
-div[data-testid="stMetric"] {
-    background:
-        linear-gradient(
-            145deg,
-            rgba(19,29,39,0.98),
-            rgba(11,18,25,0.98)
-        ) !important;
-
-    border: 1px solid rgba(255,255,255,0.065) !important;
-    border-radius: 14px !important;
-
-    padding: 16px 18px !important;
-
-    box-shadow:
-        0 8px 24px rgba(0,0,0,0.18) !important;
-}
-
-div[data-testid="stMetricLabel"] {
-    color: #8e9ba8 !important;
-    font-size: 0.78rem !important;
+section[data-testid="stSidebar"] .stButton > button[kind="primary"],
+section[data-testid="stSidebar"] .stButton > button[data-testid="stBaseButton-primary"] {
+    background: var(--pt-surface-2) !important;
+    color: var(--pt-text) !important;
     font-weight: 600 !important;
-    text-transform: uppercase !important;
-    letter-spacing: 0.6px !important;
+}
+section[data-testid="stSidebar"] .stButton > button p { color: inherit !important; font-size: 14px !important; }
+
+.pt-side-card {
+    background: var(--pt-surface); border: 1px solid var(--pt-border);
+    border-radius: 10px; padding: 11px 12px; margin: 16px 0 8px;
+}
+.pt-side-card-row { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--pt-muted); }
+.pt-side-card-row b { color: var(--pt-accent); font-weight: 600; }
+.pt-progress { height: 4px; background: var(--pt-border); border-radius: 2px; margin-top: 8px; overflow: hidden; }
+.pt-progress > div { height: 4px; background: var(--pt-accent); border-radius: 2px; }
+.pt-side-legal { font-size: 11px; line-height: 1.5; color: var(--pt-muted); padding: 6px 4px 10px; }
+
+img.pt-logo-img { object-fit: cover; padding: 0; background: #0D1A2E; }
+.pt-auth-head img.pt-logo-img { width: 120px; height: auto; border-radius: 12px; }
+.pt-brand img.pt-logo-img { width: 46px; height: auto; border-radius: 8px; }
+
+/* ---------- EN-TÊTE ---------- */
+.pt-user-chip {
+    display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+    font-size: 13px; color: var(--pt-text); min-height: 40px; flex-wrap: wrap;
+}
+.pt-avatar {
+    width: 30px; height: 30px; border-radius: 7px; background: var(--pt-surface-2);
+    display: inline-flex; align-items: center; justify-content: center; font-weight: 600; font-size: 12px;
+}
+.pt-badge {
+    font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
+    padding: 2px 7px; border-radius: 4px; background: var(--pt-accent); color: var(--pt-accent-ink);
+}
+.pt-badge-free { background: var(--pt-surface-2); color: var(--pt-text-2); }
+.pt-header-sep { border-bottom: 1px solid var(--pt-border); margin: 6px 0 18px; }
+
+/* Bandeaux */
+.pt-banner {
+    display: flex; gap: 10px; align-items: center; border-radius: 10px;
+    padding: 10px 14px; font-size: 13px; margin-bottom: 14px;
+}
+.pt-banner-demo { background: #0F1E1C; border: 1px solid #17403A; color: #A7F3D0; }
+.pt-banner-real { background: #241B0A; border: 1px solid #4A3A12; color: #FDE68A; }
+
+/* ---------- CARTES ---------- */
+.pt-card {
+    background: var(--pt-surface); border: 1px solid var(--pt-border);
+    border-radius: 12px; padding: 16px 18px; height: 100%;
+}
+.pt-card h4 { margin: 0 0 10px; font-size: 15px !important; font-weight: 600; }
+.pt-kpi-label { font-size: 12px; color: var(--pt-muted); font-weight: 500; }
+.pt-kpi-value { font-family: var(--pt-mono); font-size: 24px; font-weight: 600; color: var(--pt-text); margin-top: 6px; }
+.pt-kpi-sub { font-size: 12px; color: var(--pt-muted); margin-top: 4px; }
+.pt-up { color: var(--pt-up) !important; }
+.pt-down { color: var(--pt-down) !important; }
+.pt-warn { color: var(--pt-warn) !important; }
+.pt-mono { font-family: var(--pt-mono); }
+
+.pt-score { display: flex; align-items: center; gap: 16px; }
+.pt-ring {
+    width: 92px; height: 92px; border-radius: 50%; flex: none;
+    display: flex; align-items: center; justify-content: center;
+}
+.pt-ring > div {
+    width: 74px; height: 74px; border-radius: 50%; background: var(--pt-surface);
+    display: flex; align-items: center; justify-content: center;
+    font-family: var(--pt-mono); font-size: 24px; font-weight: 600; color: var(--pt-text);
+}
+.pt-signal { font-size: 18px; font-weight: 700; }
+.pt-factors { margin: 12px 0 0; padding: 0; list-style: none; }
+.pt-factors li {
+    display: flex; justify-content: space-between; gap: 10px;
+    font-size: 13px; padding: 7px 0; border-top: 1px solid #18222D;
+}
+.pt-factors li span:last-child { font-weight: 600; }
+
+.pt-alert { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; }
+.pt-dot { width: 8px; height: 8px; border-radius: 4px; margin-top: 6px; flex: none; }
+.pt-alert-title { font-weight: 600; font-size: 13px; color: var(--pt-text); }
+.pt-alert-meta { font-size: 12px; color: var(--pt-muted); margin-top: 2px; }
+.pt-empty { font-size: 13px; color: var(--pt-muted); padding: 6px 0; }
+
+/* Conteneurs à bordure de Streamlit */
+div[data-testid="stVerticalBlockBorderWrapper"] {
+    background: var(--pt-surface);
+    border-color: var(--pt-border) !important;
+    border-radius: 12px !important;
 }
 
+/* ---------- WIDGETS STREAMLIT ---------- */
+div[data-testid="stMetric"] {
+    background: var(--pt-surface) !important;
+    border: 1px solid var(--pt-border) !important;
+    border-radius: 12px !important;
+    padding: 14px 16px !important;
+}
+div[data-testid="stMetricLabel"], div[data-testid="stMetricLabel"] p {
+    color: var(--pt-muted) !important; font-size: 12px !important; font-weight: 500 !important;
+}
 div[data-testid="stMetricValue"] {
-    color: #ffffff !important;
-    font-weight: 800 !important;
+    color: var(--pt-text) !important; font-family: var(--pt-mono) !important;
+    font-size: 22px !important; font-weight: 600 !important;
 }
 
-div[data-testid="stMetricDelta"] {
-    font-weight: 700 !important;
+.stButton > button, .stDownloadButton > button, .stFormSubmitButton > button {
+    border-radius: 9px !important;
+    border: 1px solid var(--pt-border) !important;
+    background: var(--pt-surface) !important;
+    color: var(--pt-text) !important;
+    font-weight: 600 !important;
+    min-height: 42px;
+    transition: background 0.15s ease, border-color 0.15s ease !important;
+}
+.stButton > button:hover, .stDownloadButton > button:hover, .stFormSubmitButton > button:hover {
+    border-color: #2A5A53 !important;
+    background: var(--pt-surface-2) !important;
+}
+.stButton > button[kind="primary"], .stButton > button[data-testid="stBaseButton-primary"],
+.stFormSubmitButton > button[kind="primaryFormSubmit"] {
+    background: var(--pt-accent) !important;
+    border-color: var(--pt-accent) !important;
+    color: var(--pt-accent-ink) !important;
+}
+.stButton > button[kind="primary"] p, .stButton > button[data-testid="stBaseButton-primary"] p { color: var(--pt-accent-ink) !important; }
+.stButton > button[kind="primary"]:hover, .stButton > button[data-testid="stBaseButton-primary"]:hover {
+    background: #5EEAD4 !important; border-color: #5EEAD4 !important;
 }
 
-/* ---------- BUTTONS ---------- */
+div[data-baseweb="select"] > div,
+div[data-testid="stTextInput"] input,
+div[data-testid="stNumberInput"] input,
+div[data-testid="stTextArea"] textarea,
+div[data-testid="stDateInput"] input {
+    background: var(--pt-surface) !important;
+    border-color: #2A3644 !important;
+    border-radius: 9px !important;
+    color: var(--pt-text) !important;
+}
+div[data-baseweb="select"] span { color: var(--pt-text) !important; }
+div[data-testid="stNumberInput"] button { background: var(--pt-surface-2) !important; color: var(--pt-text-2) !important; }
+label, div[data-testid="stWidgetLabel"] p { color: var(--pt-text-2) !important; font-weight: 500 !important; }
 
-.stButton > button {
-    background:
-        linear-gradient(
-            135deg,
-            #00d2a0,
-            #00b889
-        ) !important;
+/* Onglets */
+.stTabs [data-baseweb="tab-list"] { gap: 4px; border-bottom: 1px solid var(--pt-border); }
+.stTabs [data-baseweb="tab"] { color: var(--pt-muted); font-weight: 500; }
+.stTabs [aria-selected="true"] { color: var(--pt-text) !important; }
+.stTabs [data-baseweb="tab-highlight"] { background: var(--pt-accent) !important; }
 
-    color: #06110e !important;
+/* Contrôles segmentés */
+div[data-testid="stButtonGroup"] button {
+    min-height: 36px !important;
+    border-color: var(--pt-border) !important;
+    background: var(--pt-surface) !important;
+    color: var(--pt-muted) !important;
+}
+div[data-testid="stButtonGroup"] button[kind*="Active"],
+div[data-testid="stButtonGroup"] button[aria-checked="true"] {
+    background: #16302C !important;
+    color: #5EEAD4 !important;
+    border-color: #2A5A53 !important;
+}
 
-    border: none !important;
+/* Alertes Streamlit plus discrètes */
+div[data-testid="stAlert"] { border-radius: 10px !important; }
+
+/* Tableaux et expanders */
+div[data-testid="stDataFrame"], div[data-testid="stTable"] {
+    border: 1px solid var(--pt-border); border-radius: 10px; overflow: hidden;
+}
+div[data-testid="stExpander"] details {
+    background: var(--pt-surface) !important;
+    border: 1px solid var(--pt-border) !important;
     border-radius: 10px !important;
-
-    min-height: 42px !important;
-
-    font-weight: 750 !important;
-
-    box-shadow:
-        0 6px 18px rgba(0, 210, 160, 0.15) !important;
-
-    transition: all 0.18s ease !important;
 }
 
-.stButton > button:hover {
-    transform: translateY(-1px) !important;
-
-    box-shadow:
-        0 9px 24px rgba(0, 210, 160, 0.24) !important;
+/* ---------- ÉCRAN DE CONNEXION ---------- */
+.pt-auth-head { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; margin: 18px 0 22px; }
+.pt-auth-logo {
+    width: 52px; height: 52px; border-radius: 13px; background: var(--pt-accent); color: var(--pt-accent-ink);
+    display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 20px;
 }
-
-/* ---------- INPUTS ---------- */
-
-.stTextInput input,
-.stNumberInput input,
-.stSelectbox div[data-baseweb="select"],
-.stMultiSelect div[data-baseweb="select"] {
-    background: #0e151d !important;
-    color: #edf3f8 !important;
-
-    border: 1px solid rgba(255,255,255,0.09) !important;
-    border-radius: 10px !important;
-}
-
-.stTextInput input:focus,
-.stNumberInput input:focus {
-    border-color: #00d2a0 !important;
-    box-shadow: 0 0 0 1px rgba(0,210,160,0.25) !important;
-}
-
-/* ---------- SELECTBOX ---------- */
-
-div[data-baseweb="select"] {
-    background: #0e151d !important;
-}
-
-div[data-baseweb="select"] * {
-    color: #e8eef5 !important;
-}
-
-/* ---------- SLIDERS ---------- */
-
-div[data-testid="stSlider"] div[role="slider"] {
-    background-color: #00d2a0 !important;
-}
-
-/* ---------- DATAFRAMES ---------- */
-
-div[data-testid="stDataFrame"] {
-    border: 1px solid rgba(255,255,255,0.07) !important;
-    border-radius: 12px !important;
-    overflow: hidden !important;
-}
-
-/* ---------- ALERTS ---------- */
-
-div[data-testid="stAlert"] {
-    background: rgba(15,23,31,0.95) !important;
-    border-radius: 12px !important;
-    border: 1px solid rgba(255,255,255,0.07) !important;
-}
-
-/* ---------- INFO ---------- */
-
-div[data-testid="stAlert"][kind="info"] {
-    border-left: 4px solid #3b82f6 !important;
-}
-
-/* ---------- SUCCESS ---------- */
-
-div[data-testid="stAlert"][kind="success"] {
-    border-left: 4px solid #00d2a0 !important;
-}
-
-/* ---------- WARNING ---------- */
-
-div[data-testid="stAlert"][kind="warning"] {
-    border-left: 4px solid #f59e0b !important;
-}
-
-/* ---------- ERROR ---------- */
-
-div[data-testid="stAlert"][kind="error"] {
-    border-left: 4px solid #ef4444 !important;
-}
-
-/* ---------- EXPANDERS ---------- */
-
-details {
-    background: rgba(14,21,29,0.92) !important;
-    border: 1px solid rgba(255,255,255,0.065) !important;
-    border-radius: 12px !important;
-}
-
-details summary {
-    color: #e8eef5 !important;
-    font-weight: 650 !important;
-}
-
-/* ---------- TABS ---------- */
-
-button[data-baseweb="tab"] {
-    color: #8f9daa !important;
-    font-weight: 650 !important;
-}
-
-button[data-baseweb="tab"][aria-selected="true"] {
-    color: #00d2a0 !important;
-}
-
-/* ---------- DIVIDERS ---------- */
-
-hr {
-    border-color: rgba(255,255,255,0.07) !important;
-}
-
-/* ---------- CODE / TECHNICAL ---------- */
-
-code {
-    background: #0a1118 !important;
-    color: #7ee7c5 !important;
-    border-radius: 5px !important;
-}
-
-/* ---------- TRADING COLORS ---------- */
-
-.trade-buy,
-.buy,
-.signal-buy {
-    color: #00d2a0 !important;
-}
-
-.trade-sell,
-.sell,
-.signal-sell {
-    color: #ff5c68 !important;
-}
-
-.trade-warning,
-.warning {
-    color: #f5a623 !important;
-}
+.pt-auth-title { font-size: 26px; font-weight: 700; color: var(--pt-text); letter-spacing: -0.02em; }
+.pt-auth-sub { font-size: 14px; line-height: 1.5; color: var(--pt-muted); max-width: 340px; }
+.pt-offer { background: #0F1E1C; border: 1px solid #17403A; border-radius: 12px; padding: 13px 16px; margin: 14px 0; }
+.pt-offer b { color: #5EEAD4; font-size: 14px; }
+.pt-offer div { color: #A7C8C2; font-size: 13px; line-height: 1.5; margin-top: 3px; }
+.pt-auth-foot { text-align: center; font-size: 12px; line-height: 1.5; color: var(--pt-muted); margin-top: 22px; }
 
 /* ---------- MOBILE ---------- */
-
 @media (max-width: 768px) {
-
     .block-container {
+        padding-left: 1rem !important;
+        padding-right: 1rem !important;
         padding-top: 1rem !important;
-        padding-left: 0.8rem !important;
-        padding-right: 0.8rem !important;
     }
-
-    h1 {
-        font-size: 1.65rem !important;
-    }
-
-    h2 {
-        font-size: 1.35rem !important;
-    }
-
-    h3 {
-        font-size: 1.1rem !important;
-    }
-
-    div[data-testid="stMetric"] {
-        padding: 12px !important;
-    }
-
-    .stButton > button {
-        min-height: 44px !important;
-    }
+    h1 { font-size: 1.35rem !important; }
+    .pt-kpi-value { font-size: 20px; }
+    div[data-testid="stMetricValue"] { font-size: 19px !important; }
+    .pt-user-chip { justify-content: flex-start; }
+    .stButton > button { min-height: 44px !important; }
 }
-
-/* ---------- SCROLLBAR ---------- */
-
-::-webkit-scrollbar {
-    width: 7px;
-    height: 7px;
-}
-
-::-webkit-scrollbar-track {
-    background: #080d12;
-}
-
-::-webkit-scrollbar-thumb {
-    background: #263440;
-    border-radius: 10px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-    background: #00a982;
-}
-
-/* ---------- HIDE STREAMLIT BRANDING ---------- */
-
-#MainMenu {
-    visibility: hidden;
-}
-
-footer {
-    visibility: hidden;
-}
-
-header[data-testid="stHeader"] {
-    background: rgba(8,13,18,0.92) !important;
-}
-
-/* ---------- TRADING TERMINAL EFFECT ---------- */
-
-.main .block-container::before {
-    content: "";
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-
-    background-image:
-        linear-gradient(
-            rgba(255,255,255,0.012) 1px,
-            transparent 1px
-        ),
-        linear-gradient(
-            90deg,
-            rgba(255,255,255,0.012) 1px,
-            transparent 1px
-        );
-
-    background-size: 40px 40px;
-    z-index: -1;
-}
-
 </style>
 """, unsafe_allow_html=True)
 
@@ -4457,13 +4207,18 @@ if not st.session_state.get("logged_in", False):
         layout="centered"
     )
    
-    st.image("IMG-20260810-WA1501.jpg", width=120)
-    st.title("📈 PrediTrade AI")
-    st.caption("Ton assistant intelligent pour étudier les marchés.")
+    st.markdown(
+        '<style>.block-container{max-width:520px !important;}</style>'
+        '<div class="pt-auth-head">' + logo_html("pt-auth-logo") +
+        '<div class="pt-auth-title">PrediTrade AI</div>'
+        '<div class="pt-auth-sub">Analysez les marchés avec l\'IA et entraînez-vous '
+        'sur un compte démo de 10 000 USD.</div></div>',
+        unsafe_allow_html=True,
+    )
 
     # ÉCRAN DE NOUVEAU MOT DE PASSE (après validation du code de réinitialisation)
     if st.session_state.get("reset_autorise_email"):
-        st.subheader("🔁 Choisis un nouveau mot de passe")
+        st.subheader("Choisis un nouveau mot de passe")
         limite = st.session_state.get("reset_autorise_jusqua")
 
         if not limite or datetime.now() > limite:
@@ -4471,11 +4226,11 @@ if not st.session_state.get("logged_in", False):
             st.session_state.pop("reset_autorise_jusqua", None)
             st.error("Le délai est dépassé. Recommence la réinitialisation.")
         else:
-            nouveau = st.text_input("🔒 Nouveau mot de passe", type="password", key="reset_pw")
-            confirmation = st.text_input("🔒 Confirmer le mot de passe", type="password", key="reset_pw2")
+            nouveau = st.text_input("Nouveau mot de passe", type="password", key="reset_pw")
+            confirmation = st.text_input("Confirmer le mot de passe", type="password", key="reset_pw2")
             st.caption("Le mot de passe doit contenir au minimum 6 caractères.")
 
-            if st.button("💾 Enregistrer le nouveau mot de passe", type="primary", use_container_width=True):
+            if st.button("Enregistrer le nouveau mot de passe", type="primary", use_container_width=True):
                 if len(nouveau) < 6:
                     st.error("Le mot de passe doit contenir au moins 6 caractères.")
                 elif nouveau != confirmation:
@@ -4494,7 +4249,7 @@ if not st.session_state.get("logged_in", False):
                     else:
                         st.error("Impossible d'enregistrer le mot de passe. Réessaie.")
 
-        if st.button("↩️ Annuler", use_container_width=True):
+        if st.button("Annuler", use_container_width=True):
             st.session_state.pop("reset_autorise_email", None)
             st.session_state.pop("reset_autorise_jusqua", None)
             st.rerun()
@@ -4506,7 +4261,7 @@ if not st.session_state.get("logged_in", False):
 
     # ÉCRAN DE VÉRIFICATION PAR CODE
     if st.session_state.get("otp_en_attente", False):
-        st.subheader("🔐 Vérification de sécurité")
+        st.subheader("Vérification de sécurité")
         st.info(
             f"Un code a été envoyé à "
             f"{st.session_state.get('otp_email', '')}. "
@@ -4520,7 +4275,7 @@ if not st.session_state.get("logged_in", False):
         )
 
         if st.button(
-            "✅ Vérifier le code",
+            "Vérifier le code",
             type="primary",
             use_container_width=True
         ):
@@ -4609,7 +4364,7 @@ if not st.session_state.get("logged_in", False):
                         st.rerun()
 
         if st.button(
-            "↩️ Annuler et revenir à la connexion",
+            "Annuler et revenir à la connexion",
             use_container_width=True
         ):
             for cle in (
@@ -4628,29 +4383,30 @@ if not st.session_state.get("logged_in", False):
         st.stop()
 
     # ÉCRAN NORMAL : CONNEXION OU INSCRIPTION
-    mode_auth = st.radio(
+    mode_auth = st.segmented_control(
         "Accès",
-        ["🔑 Connexion", "📝 Créer un compte", "🔁 Mot de passe oublié"],
-        horizontal=True
-    )
-    st.divider()
+        ["Connexion", "Créer un compte", "Mot de passe oublié"],
+        default="Connexion",
+        key="mode_auth",
+        label_visibility="collapsed",
+    ) or "Connexion"
 
-    if mode_auth == "🔑 Connexion":
-        st.subheader("🔑 Se connecter")
+    if mode_auth == "Connexion":
+        st.subheader("Se connecter")
 
         email = st.text_input(
-            "📧 Email",
+            "Adresse e-mail",
             placeholder="exemple@email.com",
             key="login_email"
         )
         password = st.text_input(
-            "🔒 Mot de passe",
+            "Mot de passe",
             type="password",
             key="login_password"
         )
 
         if st.button(
-            "🚀 Se connecter",
+            "Se connecter",
             type="primary",
             use_container_width=True
         ):
@@ -4676,17 +4432,17 @@ if not st.session_state.get("logged_in", False):
                 else:
                     st.error("Email ou mot de passe incorrect.")
 
-    elif mode_auth == "🔁 Mot de passe oublié":
-        st.subheader("🔁 Réinitialiser ton mot de passe")
+    elif mode_auth == "Mot de passe oublié":
+        st.subheader("Réinitialiser ton mot de passe")
         st.caption("Saisis l'adresse de ton compte : tu recevras un code de vérification.")
 
         email = st.text_input(
-            "📧 Email",
+            "Adresse e-mail",
             placeholder="exemple@email.com",
             key="reset_email"
         )
 
-        if st.button("📨 Recevoir un code", type="primary", use_container_width=True):
+        if st.button("Recevoir un code", type="primary", use_container_width=True):
             email = email.strip().lower()
             if "@" not in email or "." not in email:
                 st.error("Adresse e-mail invalide.")
@@ -4707,20 +4463,20 @@ if not st.session_state.get("logged_in", False):
                 st.rerun()
 
     else:
-        st.subheader("📝 Créer ton compte")
+        st.subheader("Créer ton compte")
 
         email = st.text_input(
-            "📧 Email",
+            "Adresse e-mail",
             placeholder="exemple@email.com",
             key="register_email"
         )
         password = st.text_input(
-            "🔒 Mot de passe",
+            "Mot de passe",
             type="password",
             key="register_password"
         )
         password_confirm = st.text_input(
-            "🔒 Confirmer le mot de passe",
+            "Confirmer le mot de passe",
             type="password",
             key="register_password_confirm"
         )
@@ -4728,9 +4484,20 @@ if not st.session_state.get("logged_in", False):
         st.caption(
             "Le mot de passe doit contenir au minimum 6 caractères."
         )
+        try:
+            _jours_essai = reglage_int("essai_jours")
+        except Exception:
+            _jours_essai = 0
+        if _jours_essai:
+            st.markdown(
+                f'<div class="pt-offer"><b>{_jours_essai} jours de Premium offerts</b>'
+                '<div>À la création du compte : analyses illimitées, radar en temps réel '
+                'et assistant IA.</div></div>',
+                unsafe_allow_html=True,
+            )
 
         if st.button(
-            "✨ Créer mon compte",
+            "Créer mon compte",
             type="primary",
             use_container_width=True
         ):
@@ -4775,58 +4542,61 @@ if not st.session_state.get("logged_in", False):
                 else:
                     st.error(message)
 
-    st.divider()
-    st.caption(
-        "🔐 La connexion nécessite la validation d'un code "
-        "envoyé par e-mail."
+    st.markdown(
+        '<div class="pt-auth-foot">Un code de vérification à 6 chiffres est envoyé '
+        'par e-mail à chaque connexion.<br>Outil d\'aide à l\'analyse. '
+        'Ne constitue pas un conseil financier.</div>',
+        unsafe_allow_html=True,
     )
-    st.caption(AVERTISSEMENT_LEGAL)
     st.stop()
 
 
+
+def se_deconnecter():
+    try:
+        supprimer_session(st.session_state.get("session_token"))
+    except Exception as e:
+        print(f"Erreur suppression de session : {e}")
+    try:
+        if SESSION_COOKIE in cookie_manager.cookies:
+            cookie_manager.delete(SESSION_COOKIE, key="delete_pt_session")
+    except Exception:
+        pass
+    st.session_state.pop("session_token", None)
+    try:
+        supprimer_jeton_push(st.session_state.get("fcm_token"))
+    except Exception:
+        pass
+    st.session_state.pop("fcm_token_pour", None)
+    st.session_state.pop("donnees_chargees_pour", None)
+    st.session_state.pop("is_admin", None)
+    st.session_state.pop("premium_until", None)
+    st.session_state.cash = CAPITAL_DEMO_INITIAL
+    st.session_state.portfolio = {}
+    st.session_state.operations = []
+    st.session_state.history = []
+    for _cle in ETAT_PERSISTANT + ("_etat_empreintes",):
+        st.session_state.pop(_cle, None)
+    st.session_state.session_restauree_essai = True
+    st.session_state.logged_in = False
+    st.session_state.user_email = ""
+    st.session_state.is_premium = False
+    st.session_state.trial_until = None
+    st.session_state.pop("paiements_verifies", None)
+    st.session_state.show_landing = True
+    st.session_state.show_login = True
+    st.rerun()
+
+
+st.set_page_config(page_title="PrediTrade AI", page_icon="📈", layout="wide", initial_sidebar_state="auto")
+
 with st.sidebar:
-    st.image("IMG-20260810-WA1501.jpg",width=80); st.title("PrediTrade AI"); st.caption(f"V{APP_VERSION}")
-    c1,c2=st.columns([3,1])
-    with c1:
-        if st.session_state.get("user_email"): st.caption(f"👋 {st.session_state.user_email.split('@')[0]}")
-    with c2:
-        if st.session_state.is_premium: st.markdown('<span style="background:#00E5FF;color:#000;padding:3px 8px;border-radius:5px;font-size:10px">PREMIUM</span>',unsafe_allow_html=True)
-    st.divider()
-    if st.button("🚪 Se déconnecter", use_container_width=True):
-       try:
-           supprimer_session(st.session_state.get("session_token"))
-       except Exception as e:
-           print(f"Erreur suppression de session : {e}")
-       try:
-           if SESSION_COOKIE in cookie_manager.cookies:
-               cookie_manager.delete(SESSION_COOKIE, key="delete_pt_session")
-       except Exception:
-           pass
-       st.session_state.pop("session_token", None)
-       try:
-           supprimer_jeton_push(st.session_state.get("fcm_token"))
-       except Exception:
-           pass
-       st.session_state.pop("fcm_token_pour", None)
-       st.session_state.pop("donnees_chargees_pour", None)
-       st.session_state.pop("is_admin", None)
-       st.session_state.pop("premium_until", None)
-       st.session_state.cash = CAPITAL_DEMO_INITIAL
-       st.session_state.portfolio = {}
-       st.session_state.operations = []
-       st.session_state.history = []
-       for _cle in ETAT_PERSISTANT + ("_etat_empreintes",):
-           st.session_state.pop(_cle, None)
-       st.session_state.session_restauree_essai = True
-       st.session_state.logged_in = False
-       st.session_state.user_email = ""
-       st.session_state.is_premium = False
-       st.session_state.trial_until = None
-       st.session_state.pop("paiements_verifies", None)
-       st.session_state.show_landing = True
-       st.session_state.show_login = True
-       st.rerun()
-    st.divider()
+    st.markdown(
+        '<div class="pt-brand">' + logo_html("pt-brand-logo") +
+        '<div><div class="pt-brand-name">PrediTrade AI</div>'
+        '<div class="pt-brand-sub">Assistant d\'analyse</div></div></div>',
+        unsafe_allow_html=True,
+    )
     if st.session_state.get("donnees_chargees_pour") != st.session_state.get("user_email"):
         try:
             (st.session_state.cash, st.session_state.portfolio,
@@ -4860,14 +4630,29 @@ with st.sidebar:
     if not st.session_state.get("paiements_verifies"):
         st.session_state.paiements_verifies = True
         verifier_paiements_en_attente(st.session_state.get("user_email", ""))
+    # Carte de statut affichée en bas de la barre latérale
     if trial_active():
         sec=max(0,int((st.session_state.trial_until-datetime.now()).total_seconds())); jours=sec//86400; heures=(sec//3600)%24
-        st.info(f"🚀 Essai Premium : {jours}j — {heures}h restantes")
+        try:
+            _duree_essai = max(1, reglage_int("essai_jours")) * 86400
+        except Exception:
+            _duree_essai = 3 * 86400
+        _pct = max(3, min(100, int(sec / _duree_essai * 100)))
+        _carte_statut_html = (
+            f'<div class="pt-side-card"><div class="pt-side-card-row"><span>Essai Premium</span>'
+            f'<b>{jours} j {heures} h</b></div><div class="pt-progress"><div style="width:{_pct}%"></div></div></div>'
+        )
     elif st.session_state.is_premium:
         _fin = st.session_state.get("premium_until")
-        st.success(f"⭐ Premium jusqu'au {_fin.strftime('%d/%m/%Y')}" if _fin else "⭐ Premium Actif")
-    else: st.warning("🆓 Gratuit")
-    st.metric("💰 Cash",f"${st.session_state.cash:,.2f}");st.metric("📈 Analyses",len(st.session_state.history)) 
+        _carte_statut_html = (
+            '<div class="pt-side-card"><div class="pt-side-card-row"><span>Premium actif</span>'
+            f'<b>{"jusqu&#39;au " + _fin.strftime("%d/%m/%Y") if _fin else "illimité"}</b></div></div>'
+        )
+    else:
+        _carte_statut_html = (
+            '<div class="pt-side-card"><div class="pt-side-card-row"><span>Compte gratuit</span>'
+            '<b>Passer Premium</b></div></div>'
+        )
 def analyser_multi_timeframe(symbole, categorie):
    """
    Analyse Multi-Timeframe de PrediTrade AI.
@@ -5243,593 +5028,479 @@ def niveau_urgence_alerte(score, confiance, qualite):
 
     return "🟢 SURVEILLANCE"
 # =========================================================
-# SIDEBAR — PREDITRADE AI
+# NAVIGATION — MENU REGROUPÉ PAR SECTIONS
+# Les clés internes (ex. "📊 Tableau de bord") ne changent pas :
+# les pages existantes continuent de tester `menu == ...`.
 # =========================================================
-st.sidebar.markdown(
-    '<div class="pt-section-title">TRADING</div>',
-    unsafe_allow_html=True
-)
-st.sidebar.markdown(
-    """
-    <div class="pt-sidebar-brand">
-        <div class="pt-logo">T</div>
-        <div>
-            <div class="pt-brand-name">PrediTrade AI</div>
-            <div class="pt-brand-sub">AI TRADING ASSISTANT</div>
-        </div>
-    </div>
-    """,
-    unsafe_allow_html=True
-)
+PAGE_ACCUEIL = "📊 Tableau de bord"
 
-st.sidebar.markdown("---")
+def _nombre_alertes_non_lues():
+    try:
+        return sum(1 for n in st.session_state.get("notifications", []) if not n.get("lu"))
+    except Exception:
+        return 0
 
-# Profil
-statut_compte = "PREMIUM" if st.session_state.get("is_premium", False) else "FREE"
+def construire_navigation():
+    alertes = _nombre_alertes_non_lues()
+    sections = [
+        ("MARCHÉS", [
+            ("Tableau de bord", ":material/dashboard:", "📊 Tableau de bord"),
+            ("Analyse IA", ":material/insights:", "🧠 Analyse IA Pro"),
+            ("Scanner", ":material/radar:", "🔍 Scanner intelligent"),
+            ("Comparaison", ":material/compare_arrows:", "⚖️ Comparaison"),
+        ]),
+        ("TRADING", [
+            ("Portefeuille", ":material/account_balance_wallet:", "💼 Portefeuille"),
+            ("Gestion du risque", ":material/shield:", "🛡️ Gestion du risque"),
+            ("Backtest", ":material/query_stats:", "📊 Backtest"),
+            ("Historique", ":material/history:", "📚 Historique"),
+        ]),
+        ("OUTILS", [
+            (f"Radar & alertes ({alertes})" if alertes else "Radar & alertes",
+             ":material/notifications:", "🔔 Alertes"),
+            ("Assistant IA", ":material/smart_toy:", "🤖 Assistant IA"),
+            ("Rapports", ":material/description:", "📄 Rapports"),
+        ]),
+        ("COMPTE", [
+            ("Mon profil", ":material/person:", "👤 Mon profil"),
+            ("Abonnement", ":material/workspace_premium:", "⚙️ Paiement"),
+            ("Plateformes", ":material/link:", "🔗 Connexions aux plateformes"),
+        ] + ([("Administration", ":material/admin_panel_settings:", "🛠️ Administration")]
+             if st.session_state.get("is_admin") else [])),
+    ]
+    return sections
 
-st.sidebar.markdown(
-    f"""
-    <div class="pt-user-card">
-        <div class="pt-user-name">
-            👋 {st.session_state.get("user_email", "Trader")}
-        </div>
-        <div class="pt-user-status">
-            ● {statut_compte}
-        </div>
-    </div>
-    """,
-    unsafe_allow_html=True
-)
+def aller_a(page):
+    st.session_state.page_active = page
 
-# Portefeuille rapide
-st.sidebar.markdown(
-    f"""
-    <div class="pt-wallet-card">
-        <div class="pt-wallet-label">CASH DISPONIBLE</div>
-        <div class="pt-wallet-value">
-            ${st.session_state.get("cash", 10000.0):,.2f}
-        </div>
-    </div>
-    """,
-    unsafe_allow_html=True
-)
-
-st.sidebar.markdown(
-    '<div class="pt-section-title">APERÇU</div>',
-    unsafe_allow_html=True
-)
-
-menu = st.sidebar.radio(
-    "Navigation",
-    [
-        "📊 Tableau de bord",
-        "🧠 Analyse IA Pro",
-        "🔍 Scanner intelligent",
-        "⚖️ Comparaison",
-        "💼 Portefeuille",
-        "🛡️ Gestion du risque",
-        "📊 Backtest",
-        "📚 Historique",
-        "🤖 Assistant IA",
-        "📄 Rapports",
-        "🔔 Alertes",
-        "🔔 Notifications",
-        "🔔 Alertes Pro",
-        "👤 Mon profil",
-        "⚙️ Paiement",
-        "🔗 Connexions aux plateformes"
-    ] + (["🛠️ Administration"] if st.session_state.get("is_admin") else []),
-   key="main_menu_v512", 
-   label_visibility="collapsed"
-)
-
-st.sidebar.markdown("---")
-st.sidebar.caption(AVERTISSEMENT_LEGAL)
-
-st.sidebar.markdown(
-    """
-    <div class="pt-market-status">
-        <span class="pt-status-dot"></span>
-        <span>Marchés connectés</span>
-    </div>
-    <div class="pt-version">
-        PrediTrade AI V5.0.0
-    </div>
-    """,
-    unsafe_allow_html=True
-   )
-st.markdown("""
-<style>
-
-/* =========================================================
-   OPTIMISATION MOBILE
-   ========================================================= */
-
-@media (max-width: 768px) {
-
-    .block-container {
-        padding-left: 0.8rem !important;
-        padding-right: 0.8rem !important;
-        padding-top: 1rem !important;
-    }
-
-    /* SIDEBAR MOBILE */
-    section[data-testid="stSidebar"] .block-container {
-        padding-left: 0.7rem !important;
-        padding-right: 0.7rem !important;
-        padding-top: 0.8rem !important;
-    }
-
-    .pt-sidebar-brand {
-        gap: 9px !important;
-    }
-
-    .pt-logo {
-        width: 36px !important;
-        height: 36px !important;
-        font-size: 20px !important;
-    }
-
-    .pt-brand-name {
-        font-size: 15px !important;
-    }
-
-    div[data-testid="stMetric"] {
-        padding: 11px !important;
-        border-radius: 10px !important;
-    }
-
-    div[data-testid="stMetricValue"] {
-        font-size: 20px !important;
-    }
-
-    h1 {
-        font-size: 1.7rem !important;
-    }
-
-    h2 {
-        font-size: 1.35rem !important;
-    }
-
-    h3 {
-        font-size: 1.15rem !important;
-    }
-
-    .stButton > button {
-        min-height: 42px !important;
-    }
-}
-/* =========================================================
-   PREDITRADE AI — FOND TRADING
-   ========================================================= */
-
-.stApp {
-    background:
-        radial-gradient(
-            circle at 15% 10%,
-            rgba(0, 210, 160, 0.06),
-            transparent 28%
-        ),
-        radial-gradient(
-            circle at 85% 15%,
-            rgba(40, 120, 255, 0.05),
-            transparent 30%
-        ),
-        #080d12 !important;
+# Titre affiché dans l'en-tête pour chaque page
+TITRES_PAGES = {
+    "📊 Tableau de bord": "Tableau de bord",
+    "🧠 Analyse IA Pro": "Analyse IA",
+    "🔍 Scanner intelligent": "Scanner",
+    "⚖️ Comparaison": "Comparaison",
+    "💼 Portefeuille": "Portefeuille",
+    "🛡️ Gestion du risque": "Gestion du risque",
+    "📊 Backtest": "Backtest",
+    "📚 Historique": "Historique",
+    "🔔 Alertes": "Radar & alertes",
+    "🔔 Notifications": "Radar & alertes",
+    "🤖 Assistant IA": "Assistant IA",
+    "📄 Rapports": "Rapports",
+    "👤 Mon profil": "Mon profil",
+    "⚙️ Paiement": "Abonnement",
+    "🔗 Connexions aux plateformes": "Plateformes",
+    "🛠️ Administration": "Administration",
 }
 
-.main {
-    background: transparent !important;
-}
+if "page_active" not in st.session_state:
+    st.session_state.page_active = PAGE_ACCUEIL
+if "mode_demo" not in st.session_state:
+    st.session_state.mode_demo = True
+if "niveau_affichage" not in st.session_state:
+    st.session_state.niveau_affichage = "Débutant"
 
-.block-container {
-    max-width: 1500px !important;
-    padding-top: 2rem !important;
-    padding-bottom: 3rem !important;
-    padding-left: 2rem !important;
-    padding-right: 2rem !important;
-}
-/* =========================================================
-   CARTES INDICATEURS
-   ========================================================= */
+_sections_nav = construire_navigation()
+_pages_autorisees = {cle for _, items in _sections_nav for _, _, cle in items}
+if st.session_state.page_active not in _pages_autorisees:
+    st.session_state.page_active = PAGE_ACCUEIL
 
-div[data-testid="stMetric"] {
-    background: rgba(255, 255, 255, 0.025) !important;
-    border: 1px solid rgba(255, 255, 255, 0.07) !important;
-    border-radius: 12px !important;
-    padding: 16px !important;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18) !important;
-}
+with st.sidebar:
+    for _titre_section, _items in _sections_nav:
+        st.markdown(f'<div class="pt-nav-title">{_titre_section}</div>', unsafe_allow_html=True)
+        for _libelle, _icone, _cle in _items:
+            st.button(
+                _libelle,
+                icon=_icone,
+                key=f"nav_{_cle}",
+                type="primary" if st.session_state.page_active == _cle else "secondary",
+                use_container_width=True,
+                on_click=aller_a,
+                args=(_cle,),
+            )
 
-div[data-testid="stMetricLabel"] {
-    color: #7f8c99 !important;
-    font-size: 11px !important;
-    font-weight: 700 !important;
-}
+    st.markdown(_carte_statut_html, unsafe_allow_html=True)
+    if st.button("Se déconnecter", icon=":material/logout:", key="nav_deconnexion", use_container_width=True):
+        se_deconnecter()
+    st.markdown(
+        '<div class="pt-side-legal">Outil d\'aide à l\'analyse. Ne constitue pas '
+        f'un conseil financier.<br>Version {APP_VERSION}</div>',
+        unsafe_allow_html=True,
+    )
 
-div[data-testid="stMetricValue"] {
-    color: #ffffff !important;
-    font-size: 24px !important;
-    font-weight: 800 !important;
-}
-/* =========================================================
-   BOUTONS PREDITRADE
-   ========================================================= */
+menu = st.session_state.page_active
 
-.stButton > button {
-    border-radius: 10px !important;
-    border: 1px solid rgba(0, 210, 160, 0.25) !important;
-    background: rgba(0, 210, 160, 0.08) !important;
-    color: #ffffff !important;
-    font-weight: 700 !important;
-    transition: all 0.2s ease !important;
-}
+# =========================================================
+# EN-TÊTE — MODE DE COMPTE, NIVEAU D'AFFICHAGE, UTILISATEUR
+# =========================================================
+_h_titre, _h_mode, _h_niveau, _h_user = st.columns([3.2, 1.5, 1.9, 2.2], vertical_alignment="center")
 
-.stButton > button:hover {
-    background: rgba(0, 210, 160, 0.16) !important;
-    border-color: rgba(0, 210, 160, 0.50) !important;
-    transform: translateY(-1px);
-}
-/* =========================================================
-   SELECTBOX PREDITRADE
-   ========================================================= */
+with _h_titre:
+    _section_active = next(
+        (titre for titre, items in _sections_nav if any(c == menu for _, _, c in items)), ""
+    )
+    st.markdown(
+        f'<div style="font-size:12px;font-weight:600;letter-spacing:0.08em;color:#8D9AA8">'
+        f'{_section_active} · {TITRES_PAGES.get(menu, "").upper()}</div>'
+        f'<div style="font-size:13px;color:#8D9AA8;margin-top:2px">'
+        f'{datetime.now().strftime("%d/%m/%Y")}</div>',
+        unsafe_allow_html=True,
+    )
 
-div[data-baseweb="select"] > div {
-    background: rgba(255, 255, 255, 0.025) !important;
-    border: 1px solid rgba(255, 255, 255, 0.08) !important;
-    border-radius: 10px !important;
-    color: #ffffff !important;
-}
+with _h_mode:
+    _choix_mode = st.segmented_control(
+        "Mode de compte",
+        ["Démo", "Réel"],
+        default="Démo" if st.session_state.mode_demo else "Réel",
+        key="entete_mode_compte",
+        label_visibility="collapsed",
+    )
+    if _choix_mode:
+        st.session_state.mode_demo = (_choix_mode == "Démo")
 
-div[data-baseweb="select"] span {
-    color: #e8eef5 !important;
-}
-/* =========================================================
-   CHAMPS NUMÉRIQUES
-   ========================================================= */
+with _h_niveau:
+    _choix_niveau = st.segmented_control(
+        "Niveau d'affichage",
+        ["Débutant", "Expert"],
+        default=st.session_state.niveau_affichage,
+        key="entete_niveau",
+        label_visibility="collapsed",
+    )
+    if _choix_niveau:
+        st.session_state.niveau_affichage = _choix_niveau
 
-div[data-testid="stNumberInput"] input {
-    background: rgba(255, 255, 255, 0.025) !important;
-    color: #ffffff !important;
-    border: 1px solid rgba(255, 255, 255, 0.08) !important;
-    border-radius: 10px !important;
-}
+with _h_user:
+    _email = st.session_state.get("user_email", "") or ""
+    _pseudo = html.escape(_email.split("@")[0] or "Trader")
+    _premium = st.session_state.get("is_premium", False) or trial_active()
+    _badge = (
+        '<span class="pt-badge">PREMIUM</span>' if _premium
+        else '<span class="pt-badge pt-badge-free">GRATUIT</span>'
+    )
+    st.markdown(
+        f'<div class="pt-user-chip"><span class="pt-avatar">{_pseudo[:1].upper()}</span>'
+        f'{_pseudo} {_badge}</div>',
+        unsafe_allow_html=True,
+    )
 
-div[data-testid="stNumberInput"] button {
-    background: rgba(255, 255, 255, 0.03) !important;
-    color: #9aa7b4 !important;
-}
-/* =========================================================
-   CARTES PREDITRADE
-   ========================================================= */
+st.markdown('<div class="pt-header-sep"></div>', unsafe_allow_html=True)
 
-div[data-testid="stContainer"] {
-    border-radius: 12px;
-}
-/* =========================================================
-   TITRES PREDITRADE
-   ========================================================= */
+# Radar & alertes : une seule entrée de menu, deux vues
+if menu in ("🔔 Alertes", "🔔 Notifications"):
+    _vue_alertes = st.segmented_control(
+        "Vue",
+        ["Radar", "Notifications"],
+        default="Radar",
+        key="vue_radar_alertes",
+        label_visibility="collapsed",
+    )
+    menu = "🔔 Notifications" if _vue_alertes == "Notifications" else "🔔 Alertes"
 
-h1, h2, h3 {
-    color: #f5f8fb !important;
-    font-weight: 800 !important;
-    letter-spacing: -0.3px;
-}
-
-p {
-    color: #aeb9c5;
-}
-
-</style>
-""", unsafe_allow_html=True)
 
 if menu == "📊 Tableau de bord":
 
-    st.title("📊 Tableau de bord")
-    st.caption(
-        "PrediTrade AI — Votre centre de décision "
-        "intelligent pour les marchés financiers."
-    )
-
-    # ---------------------------------------------------------
-    # MODE DE TRADING
-    # ---------------------------------------------------------
-    if "mode_demo" not in st.session_state:
-        st.session_state.mode_demo = True
-
-    mode_demo = st.session_state.mode_demo
-
-    st.markdown("### 🎯 Mode de trading")
-
-    col_demo, col_reel = st.columns(2)
-
-    with col_demo:
-        if st.button(
-            "🟢 MODE DÉMO",
-            use_container_width=True,
-            type="primary" if mode_demo else "secondary",
-            key="dashboard_mode_demo"
-        ):
-            st.session_state.mode_demo = True
-            st.rerun()
-
-    with col_reel:
-        if st.button(
-            "🔴 MODE RÉEL",
-            use_container_width=True,
-            type="primary" if not mode_demo else "secondary",
-            key="dashboard_mode_reel"
-        ):
-            st.session_state.mode_demo = False
-            st.rerun()
+    st.title("Tableau de bord")
 
     mode_demo = st.session_state.get("mode_demo", True)
-
-    if mode_demo:
-        st.success(
-            "🟢 MODE DÉMO ACTIF — Les montants affichés "
-            "sont virtuels et ne représentent pas un compte réel."
-        )
-    else:
-        st.warning(
-            "🔴 MODE RÉEL ACTIF — Aucun capital fictif "
-            "ne doit être présenté comme un solde réel."
-        )
-
-    st.divider()
-
-    # ---------------------------------------------------------
-    # INDICATEURS GÉNÉRAUX
-    # ---------------------------------------------------------
-    nombre_actifs = sum(
-        len(actifs) for actifs in ASSETS.values()
-    )
-
-    col1, col2, col3 = st.columns(3)
-
-    with col1:
-        st.metric(
-            "📊 Actifs disponibles",
-            nombre_actifs
-        )
-
-    with col2:
-        st.metric(
-            "🚀 Version",
-            APP_VERSION
-        )
-
-    with col3:
-        statut = (
-            "Premium"
-            if st.session_state.get("is_premium", False)
-            else "Gratuit"
-        )
-        st.metric("👤 Abonnement", statut)
-
-    # ---------------------------------------------------------
-    # CAPITAL ET PERFORMANCES
-    # ---------------------------------------------------------
-    st.markdown("### 💰 Aperçu financier")
-
-    if mode_demo:
-
-        capital_demo = float(
-            st.session_state.get(
-                "capital_demo",
-                st.session_state.get("cash", 10000.0)
-            )
-        )
-
-        col1, col2, col3 = st.columns(3)
-
-        with col1:
-            st.metric(
-                "💵 Capital démo",
-                f"${capital_demo:,.2f}"
-            )
-
-        with col2:
-            st.metric(
-                "📈 Performance",
-                "Non calculée"
-            )
-
-        with col3:
-            st.metric(
-                "⚠️ Risque exposé",
-                "Non calculé"
-            )
-
-        st.caption(
-            "Les performances et le risque seront calculés "
-            "à partir des données disponibles lorsqu'ils "
-            "seront reliés au portefeuille de démonstration."
-        )
-
-    else:
-
-        st.info(
-            "🔗 **Connectez une plateforme de trading**\n\n"
-            "Votre solde, votre capital et vos performances "
-            "réels pourront être affichés après la connexion "
-            "et la récupération effective des données du compte."
-        )
-
-    st.divider()
-
-    # ---------------------------------------------------------
-    # RADAR DU MARCHÉ
-    # ---------------------------------------------------------
-    st.markdown("### 📡 Radar du marché")
-
+    mode_expert = st.session_state.get("niveau_affichage") == "Expert"
     historique = st.session_state.get("history", [])
+    notifications_tdb = st.session_state.get("notifications", [])
 
-    if historique:
-
-        for analyse in reversed(historique[-5:]):
-
-            actif = analyse.get(
-                "symbole",
-                analyse.get("asset", "Actif")
-            )
-
-            signal = analyse.get(
-                "signal",
-                "Non disponible"
-            )
-
-            score = analyse.get(
-                "confiance",
-                analyse.get("score", 0)
-            )
-
-            c1, c2, c3 = st.columns([2, 2, 1])
-
-            with c1:
-                st.markdown(f"**💹 {actif}**")
-
-            with c2:
-                st.write(signal)
-
-            with c3:
-                try:
-                    st.metric(
-                        "Score",
-                        f"{float(score):.1f}/100"
-                    )
-                except (TypeError, ValueError):
-                    st.metric("Score", "—")
-
-            st.divider()
-
+    if mode_demo:
+        st.markdown(
+            '<div class="pt-banner pt-banner-demo">Compte démo : les montants sont virtuels '
+            f'(capital de départ {CAPITAL_DEMO_INITIAL:,.0f} USD).</div>'.replace(",", " "),
+            unsafe_allow_html=True,
+        )
     else:
-        st.info(
-            "Aucune analyse récente. Lancez une analyse "
-            "dans « Analyse IA Pro » pour alimenter ce radar."
+        st.markdown(
+            '<div class="pt-banner pt-banner-real">Mode réel : connectez une plateforme dans '
+            '« Plateformes » pour afficher votre solde. Aucun montant fictif n\'est présenté '
+            'comme un solde réel.</div>',
+            unsafe_allow_html=True,
         )
 
     # ---------------------------------------------------------
-    # MARCHÉS DISPONIBLES
+    # INDICATEURS CLÉS
     # ---------------------------------------------------------
-    st.markdown("### 🌍 Marchés disponibles")
+    def _fmt_usd(valeur, signe=False):
+        texte = f"{valeur:+,.2f}" if signe else f"{valeur:,.2f}"
+        return texte.replace(",", " ").replace(".", ",") + " $"
 
-    categories_dashboard = [
-        ("🪙", "Crypto", "Crypto"),
-        ("💱", "Forex", "Forex"),
-        ("📈", "Actions", "Actions"),
-        ("🏦", "Indices", "Indices"),
-        ("📦", "ETF", "ETF"),
-        ("🛢️", "Matières premières", "Matières Premières"),
-    ]
-
-    market_cols = st.columns(3)
-
-    for i, (icone, nom, cle) in enumerate(
-        categories_dashboard
-    ):
-        nombre = len(ASSETS.get(cle, {}))
-
-        with market_cols[i % 3]:
-            st.markdown(f"**{icone} {nom}**")
-            st.metric(
-                "Actifs disponibles",
-                nombre
-            )
-
-    st.divider()
-
-    # ---------------------------------------------------------
-    # ACTIVITÉ RÉCENTE
-    # ---------------------------------------------------------
-    st.markdown("### 🕒 Activité récente")
-
-    if historique:
-
-        lignes = []
-
-        for analyse in reversed(historique[-5:]):
-            lignes.append({
-                "Actif": analyse.get(
-                    "symbole",
-                    analyse.get("asset", "—")
-                ),
-                "Signal": analyse.get(
-                    "signal",
-                    "—"
-                ),
-                "Score": analyse.get(
-                    "confiance",
-                    analyse.get("score", "—")
-                ),
-            })
-
-        st.dataframe(
-            pd.DataFrame(lignes),
-            use_container_width=True,
-            hide_index=True
+    def _kpi(libelle, valeur, sous_titre="", classe_valeur="", classe_sous=""):
+        return (
+            f'<div class="pt-card"><div class="pt-kpi-label">{libelle}</div>'
+            f'<div class="pt-kpi-value {classe_valeur}">{valeur}</div>'
+            f'<div class="pt-kpi-sub {classe_sous}">{sous_titre}</div></div>'
         )
 
-    else:
-        st.caption(
-            "Aucune activité enregistrée pour le moment."
-        )
+    portefeuille_tdb = _normaliser_portefeuille(st.session_state.get("portfolio", {}))
+    valeur_positions_tdb = 0.0
+    for _nom, _pos in portefeuille_tdb.items():
+        _prix = None
+        _cat = _pos.get("cat") or next((c for c, a in ASSETS.items() if _nom in a), None)
+        if _cat and _nom in ASSETS.get(_cat, {}):
+            try:
+                _df = charger_donnees(ASSETS[_cat][_nom], _cat)
+                if _df is not None and not _df.empty:
+                    _prix = float(_df["Close"].iloc[-1])
+            except Exception:
+                _prix = None
+        valeur_positions_tdb += (_prix or _pos["pru"]) * _pos["qty"]
 
-    # ---------------------------------------------------------
-    # ACTIONS RAPIDES
-    # ---------------------------------------------------------
-    st.markdown("### ⚡ Actions rapides")
-
-    a1, a2 = st.columns(2)
-    a3, a4 = st.columns(2)
-
-    with a1:
-        st.button(
-            "🧠 Analyse IA Pro",
-            use_container_width=True,
-            key="dashboard_action_analyse"
-        )
-
-    with a2:
-        st.button(
-            "🔍 Scanner intelligent",
-            use_container_width=True,
-            key="dashboard_action_scanner"
-        )
-
-    with a3:
-        st.button(
-            "💼 Portefeuille",
-            use_container_width=True,
-            key="dashboard_action_portefeuille"
-        )
-
-    with a4:
-        st.button(
-            "🛡️ Gestion du risque",
-            use_container_width=True,
-            key="dashboard_action_risque"
-        )
-
-    st.caption(
-        "PrediTrade AI V"
-        + str(APP_VERSION)
-        + " — Les analyses sont des outils d'aide à la décision "
-        "et ne garantissent aucun résultat financier."
+    total_tdb = float(st.session_state.get("cash", CAPITAL_DEMO_INITIAL)) + valeur_positions_tdb
+    perf_tdb = total_tdb - CAPITAL_DEMO_INITIAL
+    perf_pct_tdb = perf_tdb / CAPITAL_DEMO_INITIAL * 100
+    non_lues_tdb = sum(1 for n in notifications_tdb if not n.get("lu"))
+    urgentes_tdb = sum(
+        1 for n in notifications_tdb
+        if not n.get("lu") and "URGENTE" in str(n.get("niveau", ""))
     )
+
+    k1, k2, k3, k4 = st.columns(4)
+    with k1:
+        if mode_demo:
+            st.markdown(_kpi(
+                "Valeur du compte démo", _fmt_usd(total_tdb),
+                f"{perf_pct_tdb:+.2f} % depuis le départ".replace(".", ","),
+                classe_sous="pt-up" if perf_tdb >= 0 else "pt-down",
+            ), unsafe_allow_html=True)
+        else:
+            st.markdown(_kpi("Solde réel", "—", "Aucune plateforme connectée"), unsafe_allow_html=True)
+    with k2:
+        if mode_demo:
+            st.markdown(_kpi(
+                "Résultat global", _fmt_usd(perf_tdb, signe=True),
+                f"{len(portefeuille_tdb)} position(s) ouverte(s)",
+                classe_valeur="pt-up" if perf_tdb >= 0 else "pt-down",
+            ), unsafe_allow_html=True)
+        else:
+            st.markdown(_kpi("Résultat", "—", "Disponible après connexion"), unsafe_allow_html=True)
+    with k3:
+        st.markdown(_kpi(
+            "Analyses réalisées", str(len(historique)),
+            "Illimitées avec Premium" if not st.session_state.get("is_premium") else "Compte Premium",
+        ), unsafe_allow_html=True)
+    with k4:
+        st.markdown(_kpi(
+            "Alertes non lues", str(non_lues_tdb),
+            f"{urgentes_tdb} urgente(s) à consulter" if urgentes_tdb else "Rien d'urgent",
+            classe_sous="pt-warn" if urgentes_tdb else "",
+        ), unsafe_allow_html=True)
+
+    st.write("")
+
+    # ---------------------------------------------------------
+    # MARCHÉ + PREDISCORE
+    # ---------------------------------------------------------
+    col_graph, col_score = st.columns([2, 1])
+
+    with col_graph:
+        with st.container(border=True):
+            s1, s2, s3 = st.columns([1.2, 1.6, 1.8], vertical_alignment="bottom")
+            with s1:
+                cat_tdb = st.selectbox("Marché", list(ASSETS.keys()), key="tdb_categorie")
+            with s2:
+                actif_tdb = st.selectbox("Actif", list(ASSETS[cat_tdb].keys()), key="tdb_actif")
+            with s3:
+                unite_tdb = st.segmented_control(
+                    "Unité de temps", ["15m", "1h", "4h", "1d"],
+                    default="4h", key="tdb_unite",
+                ) or "4h"
+
+            df_tdb = None
+            try:
+                df_tdb = charger_donnees(ASSETS[cat_tdb][actif_tdb], cat_tdb, unite_tdb)
+            except Exception as e:
+                print(f"Erreur chargement tableau de bord : {e}")
+
+            ind_tdb = None
+            if df_tdb is not None and not df_tdb.empty and len(df_tdb) > 30:
+                ind_tdb = indicateurs(df_tdb)
+                prix_tdb = float(df_tdb["Close"].iloc[-1])
+                ref_tdb = float(df_tdb["Close"].iloc[-25]) if len(df_tdb) > 25 else float(df_tdb["Close"].iloc[0])
+                var_tdb = (prix_tdb / ref_tdb - 1) * 100 if ref_tdb else 0.0
+                decimales = 2 if prix_tdb >= 100 else 4
+                prix_txt = f"{prix_tdb:,.{decimales}f}".replace(",", " ").replace(".", ",")
+                classe_var = "pt-up" if var_tdb >= 0 else "pt-down"
+                var_txt = f"{var_tdb:+.2f}".replace(".", ",")
+                st.markdown(
+                    f'<div style="display:flex;align-items:baseline;gap:10px;margin-top:4px">'
+                    f'<span class="pt-mono" style="font-size:24px;font-weight:600;color:#E6EDF3">{prix_txt}</span>'
+                    f'<span class="{classe_var}" style="font-size:13px;font-weight:600">'
+                    f'{var_txt} % sur 24 bougies</span></div>',
+                    unsafe_allow_html=True,
+                )
+
+                vue = df_tdb.tail(120)
+                x_vals = vue.index if not isinstance(vue.index, pd.RangeIndex) else list(range(len(vue)))
+                fig_tdb = go.Figure()
+                fig_tdb.add_trace(go.Scatter(
+                    x=x_vals, y=vue["Close"], mode="lines", name="Prix",
+                    line=dict(color="#2DD4BF", width=2),
+                    fill="tozeroy", fillcolor="rgba(45,212,191,0.08)",
+                ))
+                if mode_expert:
+                    fig_tdb.add_trace(go.Scatter(
+                        x=x_vals, y=ind_tdb["ema20"].tail(120), mode="lines", name="EMA 20",
+                        line=dict(color="#FBBF24", width=1.2),
+                    ))
+                    fig_tdb.add_trace(go.Scatter(
+                        x=x_vals, y=ind_tdb["ema50"].tail(120), mode="lines", name="EMA 50",
+                        line=dict(color="#A78BFA", width=1.2),
+                    ))
+                y_min, y_max = float(vue["Close"].min()), float(vue["Close"].max())
+                marge = (y_max - y_min) * 0.08 or y_max * 0.01
+                fig_tdb.update_layout(
+                    height=300, margin=dict(l=0, r=0, t=10, b=0),
+                    paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                    font=dict(color="#8D9AA8", size=11),
+                    showlegend=mode_expert,
+                    legend=dict(orientation="h", y=1.08, x=0),
+                    xaxis=dict(showgrid=False, zeroline=False),
+                    yaxis=dict(gridcolor="#1F2A36", zeroline=False, range=[y_min - marge, y_max + marge], side="right"),
+                    hovermode="x unified",
+                )
+                st.plotly_chart(fig_tdb, use_container_width=True, config={"displayModeBar": False})
+
+                if mode_expert:
+                    rsi_v = float(ind_tdb["rsi"].iloc[-1])
+                    macd_haussier = float(ind_tdb["macd"].iloc[-1]) > float(ind_tdb["signal"].iloc[-1])
+                    vol_v = float(ind_tdb["volatility"].iloc[-1])
+                    st.markdown(
+                        f'<div style="display:flex;flex-wrap:wrap;gap:18px;font-size:12px;color:#8D9AA8">'
+                        f'<span>RSI 14 <b class="pt-mono" style="color:#E6EDF3">{rsi_v:.1f}</b></span>'
+                        f'<span>MACD <b class="{"pt-up" if macd_haussier else "pt-down"}">'
+                        f'{"haussier" if macd_haussier else "baissier"}</b></span>'
+                        f'<span>Volatilité <b class="pt-mono" style="color:#E6EDF3">{vol_v:.2f} %</b></span>'
+                        f'</div>',
+                        unsafe_allow_html=True,
+                    )
+            else:
+                st.info("Données de marché indisponibles pour cet actif pour le moment.")
+
+    with col_score:
+        with st.container(border=True):
+            st.markdown("#### PrediScore")
+            if ind_tdb is not None:
+                score_tdb, signal_tdb, conf_tdb = prediscore(ind_tdb)
+                signal_txt = re.sub(r"^[^\wÀ-ÿ]+", "", str(signal_tdb)).strip().capitalize()
+                if score_tdb >= 60:
+                    couleur_tdb = "#34D399"
+                elif score_tdb <= 40:
+                    couleur_tdb = "#F87171"
+                else:
+                    couleur_tdb = "#FBBF24"
+                st.markdown(
+                    f'<div class="pt-score">'
+                    f'<div class="pt-ring" style="background:conic-gradient({couleur_tdb} {score_tdb * 3.6:.0f}deg, #1F2A36 0)">'
+                    f'<div>{int(score_tdb)}</div></div>'
+                    f'<div><div class="pt-signal" style="color:{couleur_tdb}">{html.escape(signal_txt)}</div>'
+                    f'<div class="pt-kpi-sub">Confiance {html.escape(str(conf_tdb)).lower()}</div></div></div>',
+                    unsafe_allow_html=True,
+                )
+
+                facteurs = expliquer_score(ind_tdb)
+                if mode_expert:
+                    lignes_f = "".join(
+                        f'<li><span>{html.escape(nom)} · {html.escape(detail)}</span>'
+                        f'<span class="{"pt-down" if icone == "🔴" else "pt-warn" if icone == "⚠️" else "pt-up"}">'
+                        f'{html.escape(verdict)}</span></li>'
+                        for icone, nom, detail, verdict in facteurs
+                    )
+                    st.markdown(f'<ul class="pt-factors">{lignes_f}</ul>', unsafe_allow_html=True)
+                else:
+                    positifs = sum(1 for f in facteurs if f[0] in ("✅", "🟢"))
+                    negatifs = sum(1 for f in facteurs if f[0] == "🔴")
+                    if positifs > negatifs + 1:
+                        resume = "La majorité des indicateurs sont favorables à une hausse."
+                    elif negatifs > positifs + 1:
+                        resume = "La majorité des indicateurs signalent une baisse."
+                    else:
+                        resume = "Les indicateurs sont partagés : mieux vaut attendre un signal plus net."
+                    st.markdown(
+                        f'<p style="font-size:13px;line-height:1.55;margin:12px 0 0">{resume} '
+                        f'{positifs} indicateur(s) positif(s), {negatifs} négatif(s) sur {len(facteurs)}.</p>',
+                        unsafe_allow_html=True,
+                    )
+            else:
+                st.markdown('<div class="pt-empty">Choisissez un actif disponible pour calculer le score.</div>',
+                            unsafe_allow_html=True)
+
+            st.button(
+                "Voir l'analyse complète",
+                type="primary",
+                use_container_width=True,
+                key="tdb_vers_analyse",
+                on_click=aller_a,
+                args=("🧠 Analyse IA Pro",),
+            )
+
+    st.write("")
+
+    # ---------------------------------------------------------
+    # DERNIÈRES ANALYSES + DERNIÈRES ALERTES
+    # ---------------------------------------------------------
+    col_analyses, col_alertes = st.columns([2, 1])
+
+    with col_analyses:
+        with st.container(border=True):
+            st.markdown("#### Dernières analyses")
+            if historique:
+                lignes = []
+                for analyse in reversed(historique[-6:]):
+                    lignes.append({
+                        "Actif": analyse.get("symbole", analyse.get("asset", "—")),
+                        "Signal": re.sub(r"^[^\wÀ-ÿ]+", "", str(analyse.get("signal", "—"))).strip(),
+                        "Score": analyse.get("confiance", analyse.get("score", "—")),
+                        "Date": analyse.get("date", ""),
+                    })
+                st.dataframe(pd.DataFrame(lignes), use_container_width=True, hide_index=True)
+            else:
+                st.markdown(
+                    '<div class="pt-empty">Aucune analyse pour le moment. '
+                    'Lancez-en une depuis « Analyse IA ».</div>',
+                    unsafe_allow_html=True,
+                )
+            st.button("Ouvrir le scanner", icon=":material/radar:", key="tdb_vers_scanner",
+                      on_click=aller_a, args=("🔍 Scanner intelligent",))
+
+    with col_alertes:
+        with st.container(border=True):
+            st.markdown("#### Dernières alertes")
+            if notifications_tdb:
+                blocs = []
+                for n in reversed(notifications_tdb[-4:]):
+                    niveau = str(n.get("niveau", ""))
+                    couleur = "#FBBF24" if "URGENTE" in niveau else "#2DD4BF" if "IMPORTANTE" in niveau else "#5B6B7C"
+                    titre = f'{n.get("actif", "")} : {re.sub(r"^[^\wÀ-ÿ]+", "", str(n.get("signal", ""))).strip()}'
+                    meta = f'PrediScore {n.get("score", "—")} · {str(n.get("date", ""))[:16]}'
+                    blocs.append(
+                        f'<div class="pt-alert"><span class="pt-dot" style="background:{couleur}"></span>'
+                        f'<div><div class="pt-alert-title">{html.escape(titre)}</div>'
+                        f'<div class="pt-alert-meta">{html.escape(meta)}</div></div></div>'
+                    )
+                st.markdown("".join(blocs), unsafe_allow_html=True)
+            else:
+                st.markdown('<div class="pt-empty">Aucune alerte pour le moment.</div>',
+                            unsafe_allow_html=True)
+            st.button("Radar & alertes", icon=":material/notifications:", key="tdb_vers_alertes",
+                      on_click=aller_a, args=("🔔 Alertes",))
+
+    st.caption(AVERTISSEMENT_LEGAL)
 
 if menu == "🧠 Analyse IA Pro":
 
-    st.title("🧠 Analyse IA Pro")
+    st.title("Analyse IA Pro")
 
     cat = st.selectbox(
-        "📂 Catégorie",
+        "Catégorie",
         list(ASSETS.keys()),
         key="ia_cat"
     )
 
     name = st.selectbox(
-        "💹 Actif",
+        "Actif",
         list(ASSETS[cat].keys()),
         key="ia_asset"
     )
@@ -5844,7 +5515,7 @@ if menu == "🧠 Analyse IA Pro":
         st.caption(f"🆓 Version gratuite : {min(_deja_faites, _limite_gratuite)}/{_limite_gratuite} analyses utilisées aujourd'hui.")
 
     if st.button(
-        "🚀 Lancer l'analyse",
+        "Lancer l'analyse",
         type="primary",
         use_container_width=True,
         key="launch_analysis"
@@ -6578,7 +6249,7 @@ if menu == "🧠 Analyse IA Pro":
             patterns_info = detecter_patterns_graphiques(df)
 
             st.markdown(
-                "### 📐 Reconnaissance des patterns graphiques"
+                "### Reconnaissance des patterns graphiques"
             )
 
             pattern_principal = patterns_info.get(
@@ -6590,17 +6261,17 @@ if menu == "🧠 Analyse IA Pro":
                 pc1, pc2, pc3 = st.columns(3)
 
                 pc1.metric(
-                    "📐 Pattern principal",
+                    "Pattern principal",
                     pattern_principal["pattern"]
                 )
 
                 pc2.metric(
-                    "🎯 Confiance",
+                    "Confiance",
                     f'{pattern_principal["confiance"]}/100'
                 )
 
                 pc3.metric(
-                    "🧭 Direction",
+                    "Direction",
                     pattern_principal["direction"]
                 )
 
@@ -6875,28 +6546,28 @@ if menu == "🧠 Analyse IA Pro":
             # ------------------------------------------------------------
 
             st.markdown(
-                "### 🧠 Confluence technique finale"
+                "### Confluence technique finale"
             )
 
             cc1, cc2, cc3, cc4 = st.columns(4)
 
             cc1.metric(
-                "🎯 PrediScore",
+                "PrediScore",
                 f"{score_base:.1f}/100"
             )
 
             cc2.metric(
-                "📐 Pattern",
+                "Pattern",
                 f"{pattern_confiance:.0f}/100"
             )
 
             cc3.metric(
-                "🧠 MTF",
+                "MTF",
                 f"{mtf_score:.1f}/100"
             )
 
             cc4.metric(
-                "🔥 Score final",
+                "Score final",
                 f"{score:.1f}/100"
             )
 
@@ -7027,7 +6698,7 @@ if menu == "🧠 Analyse IA Pro":
             # ============================================================
 
             st.markdown(
-                "### 🧠 Analyse Multi-Timeframe"
+                "### Analyse Multi-Timeframe"
             )
 
             col1, col2, col3 = st.columns(3)
@@ -7057,19 +6728,19 @@ if menu == "🧠 Analyse IA Pro":
 
             with c1:
                 st.metric(
-                    "🧠 Confiance MTF",
+                    "Confiance MTF",
                     confiance_tf
                 )
 
             with c2:
                 st.metric(
-                    "📊 État global",
+                    "État global",
                     etat_global_tf
                 )
 
             with c3:
                 st.metric(
-                    "⏱️ Timeframes",
+                    "Timeframes",
                     f"{timeframes_analyses}/{timeframes_total}"
                 )
 
@@ -7080,7 +6751,7 @@ if menu == "🧠 Analyse IA Pro":
             if resultats_tf:
 
                 st.markdown(
-                    "#### 📊 Lecture des différentes périodes"
+                    "#### Lecture des différentes périodes"
                 )
 
                 lignes_tf = []
@@ -7178,7 +6849,7 @@ if menu == "🧠 Analyse IA Pro":
             # ============================================================
 
             st.subheader(
-                "🎯 Plan de trade PrediTrade AI"
+                "Plan de trade PrediTrade AI"
             )
 
             if plan["statut"] == "NO_TRADE":
@@ -7193,34 +6864,34 @@ if menu == "🧠 Analyse IA Pro":
                 c1, c2, c3 = st.columns(3)
 
                 c1.metric(
-                    "📍 Point d'entrée",
+                    "Point d'entrée",
                     f"{plan['entree']:,.4f}"
                 )
 
                 c2.metric(
-                    "🛑 Stop Loss",
+                    "Stop Loss",
                     f"{plan['stop_loss']:,.4f}"
                 )
 
                 c3.metric(
-                    "🎯 TP1",
+                    "TP1",
                     f"{plan['tp1']:,.4f}"
                 )
 
                 c1, c2, c3 = st.columns(3)
 
                 c1.metric(
-                    "🎯 TP2",
+                    "TP2",
                     f"{plan['tp2']:,.4f}"
                 )
 
                 c2.metric(
-                    "🎯 TP3",
+                    "TP3",
                     f"{plan['tp3']:,.4f}"
                 )
 
                 c3.metric(
-                    "📐 R/R TP2",
+                    "R/R TP2",
                     f"1:{plan['rr2']:.1f}"
                 )
 
@@ -7235,23 +6906,23 @@ if menu == "🧠 Analyse IA Pro":
             # ============================================================
 
             st.subheader(
-                "🛡️ Gestion du risque"
+                "Gestion du risque"
             )
 
             c1, c2, c3 = st.columns(3)
 
             c1.metric(
-                "💰 Risque $",
+                "Risque $",
                 f"${risque_info['risque_montant']:.2f}"
             )
 
             c2.metric(
-                "📏 Distance SL",
+                "Distance SL",
                 f"{risque_info['distance_sl']:.4f}"
             )
 
             c3.metric(
-                "📦 Taille position",
+                "Taille position",
                 f"{risque_info['taille_position']:.4f}"
             )
 
@@ -7260,23 +6931,23 @@ if menu == "🧠 Analyse IA Pro":
             # ============================================================
 
             st.subheader(
-                "🧠 Stratégie sélectionnée par PrediTrade AI"
+                "Stratégie sélectionnée par PrediTrade AI"
             )
 
             c1, c2, c3 = st.columns(3)
 
             c1.metric(
-                "📈 Régime",
+                "Régime",
                 strategie["regime"]
             )
 
             c2.metric(
-                "🎯 Technique",
+                "Technique",
                 strategie["nom"]
             )
 
             c3.metric(
-                "⭐ Qualité",
+                "Qualité",
                 f'{strategie["qualite"]}/100'
             )
 
@@ -7292,23 +6963,23 @@ if menu == "🧠 Analyse IA Pro":
             # ============================================================
 
             st.subheader(
-                "⚙️ Approche recommandée par PrediTrade AI"
+                "Approche recommandée par PrediTrade AI"
             )
 
             c1, c2, c3 = st.columns(3)
 
             c1.metric(
-                "🎯 Approche",
+                "Approche",
                 approche["approche"]
             )
 
             c2.metric(
-                "⚡ Levier",
+                "Levier",
                 approche["levier"]
             )
 
             c3.metric(
-                "📊 Niveau",
+                "Niveau",
                 approche["niveau"]
             )
 
@@ -7322,23 +6993,23 @@ if menu == "🧠 Analyse IA Pro":
             # ============================================================
 
             st.subheader(
-                "⭐ Qualité du setup"
+                "Qualité du setup"
             )
 
             c1, c2, c3 = st.columns(3)
 
             c1.metric(
-                "⭐ Qualité",
+                "Qualité",
                 f'{setup["qualite"]}/100'
             )
 
             c2.metric(
-                "🔗 Confluence",
+                "Confluence",
                 f'{setup["confluence"]}/100'
             )
 
             c3.metric(
-                "⚠️ Risque",
+                "Risque",
                 setup["risque"]
             )
 
@@ -7354,17 +7025,17 @@ if menu == "🧠 Analyse IA Pro":
             c1, c2, c3 = st.columns(3)
 
             c1.metric(
-                "🎯 PrediScore",
+                "PrediScore",
                 f"{score:.1f}/100"
             )
 
             c2.metric(
-                "📡 Signal",
+                "Signal",
                 signal_final
             )
 
             c3.metric(
-                "🧠 Confiance",
+                "Confiance",
                 f"{score:.1f}/100"
             )
 
@@ -7375,17 +7046,17 @@ if menu == "🧠 Analyse IA Pro":
             c1, c2, c3 = st.columns(3)
 
             c1.metric(
-                "💰 Prix",
+                "Prix",
                 f"{prix:,.4f}"
             )
 
             c2.metric(
-                "📊 RSI",
+                "RSI",
                 f"{rsi:.1f}"
             )
 
             c3.metric(
-                "📈 Momentum",
+                "Momentum",
                 f"{momentum:.2f}%"
             )
 
@@ -7396,7 +7067,7 @@ if menu == "🧠 Analyse IA Pro":
             # ============================================================
 
             st.subheader(
-                "🔮 Scénarios du marché"
+                "Scénarios du marché"
             )
 
             # Construction des scénarios à partir du score final
@@ -7507,17 +7178,17 @@ if menu == "🧠 Analyse IA Pro":
             c1, c2, c3 = st.columns(3)
 
             c1.metric(
-                "🟢 Scénario principal",
+                "Scénario principal",
                 f'{scenarios["principal"]["probabilite"]}%'
             )
 
             c2.metric(
-                "🔴 Scénario adverse",
+                "Scénario adverse",
                 f'{scenarios["adverse"]["probabilite"]}%'
             )
 
             c3.metric(
-                "↔️ Scénario neutre",
+                "Scénario neutre",
                 f'{scenarios["neutre"]["probabilite"]}%'
             )
 
@@ -7542,7 +7213,7 @@ if menu == "🧠 Analyse IA Pro":
             # ============================================================
 
             st.subheader(
-                "📊 Graphique du marché"
+                "Graphique du marché"
             )
 
             chart = df.tail(150).copy()
@@ -7659,7 +7330,7 @@ if menu == "🧠 Analyse IA Pro":
             # ============================================================
 
             st.subheader(
-                "🔎 Pourquoi ce score?"
+                "Pourquoi ce score?"
             )
 
             for icone, indicateur, detail, interp in expliquer_score(ind):
@@ -7685,7 +7356,7 @@ if menu == "🧠 Analyse IA Pro":
             # ============================================================
 
             st.subheader(
-                "🤖 Conclusion PrediTrade AI"
+                "Conclusion PrediTrade AI"
             )
 
             if score >= 80:
@@ -7738,7 +7409,7 @@ if menu == "🧠 Analyse IA Pro":
             # ============================================================
 
             st.subheader(
-                "📋 Résumé technique"
+                "Résumé technique"
             )
 
             resume = pd.DataFrame(
@@ -7831,7 +7502,7 @@ elif menu == "🔍 Scanner intelligent":
 
     import re
 
-    st.title("🔍 Scanner intelligent")
+    st.title("Scanner intelligent")
     if not (st.session_state.get("is_premium") or reglage_bool("gratuit_scanner")):
         st.warning("🔒 Le scanner intelligent est réservé aux membres Premium.")
         st.info("Passe Premium depuis la page « ⚙️ Paiement » pour y accéder.")
@@ -7865,7 +7536,7 @@ elif menu == "🔍 Scanner intelligent":
     # =========================================================
 
     recherche = st.text_input(
-        "💬 Que recherchez-vous ?",
+        "Que recherchez-vous ?",
         placeholder=(
             "Exemple : actions avec un score supérieur à 80 "
             "et une confiance très élevée"
@@ -7873,34 +7544,34 @@ elif menu == "🔍 Scanner intelligent":
         key="scanner_nl_final"
     )
 
-    st.markdown("### 💡 Recherches rapides")
+    st.markdown("### Recherches rapides")
 
     ex1, ex2, ex3, ex4 = st.columns(4)
 
     with ex1:
         if st.button(
-            "🔥 Meilleures opportunités",
+            "Meilleures opportunités",
             use_container_width=True
         ):
             recherche = "meilleures opportunités"
 
     with ex2:
         if st.button(
-            "📈 Achats forts",
+            "Achats forts",
             use_container_width=True
         ):
             recherche = "achats forts score supérieur à 80"
 
     with ex3:
         if st.button(
-            "⭐ Haute confiance",
+            "Haute confiance",
             use_container_width=True
         ):
             recherche = "confiance très élevée"
 
     with ex4:
         if st.button(
-            "🏅 Qualité élevée",
+            "Qualité élevée",
             use_container_width=True
         ):
             recherche = "qualité supérieure à 75"
@@ -7909,14 +7580,14 @@ elif menu == "🔍 Scanner intelligent":
     # FILTRES MANUELS COMPLÉMENTAIRES
     # =========================================================
 
-    with st.expander("⚙️ Filtres avancés", expanded=False):
+    with st.expander("Filtres avancés", expanded=False):
 
         f1, f2 = st.columns(2)
 
         with f1:
 
             categorie_filtre = st.selectbox(
-                "📂 Catégorie",
+                "Catégorie",
                 [
                     "Toutes",
                     "Crypto",
@@ -7929,14 +7600,14 @@ elif menu == "🔍 Scanner intelligent":
             )
 
             score_filtre = st.slider(
-                "🎯 PrediScore minimum",
+                "PrediScore minimum",
                 0,
                 100,
                 0
             )
 
             qualite_filtre = st.slider(
-                "🏅 Qualité minimum",
+                "Qualité minimum",
                 0,
                 100,
                 0
@@ -7945,7 +7616,7 @@ elif menu == "🔍 Scanner intelligent":
         with f2:
 
             confiance_filtre = st.selectbox(
-                "🧠 Confiance minimum",
+                "Confiance minimum",
                 [
                     "Toutes",
                     "Faible",
@@ -7956,7 +7627,7 @@ elif menu == "🔍 Scanner intelligent":
             )
 
             signal_filtre = st.selectbox(
-                "📈 Signal",
+                "Signal",
                 [
                     "Tous",
                     "🟢 ACHAT FORT",
@@ -7967,7 +7638,7 @@ elif menu == "🔍 Scanner intelligent":
             )
 
             nombre_resultats = st.slider(
-                "📋 Nombre maximum de résultats",
+                "Nombre maximum de résultats",
                 5,
                 50,
                 15
@@ -7978,7 +7649,7 @@ elif menu == "🔍 Scanner intelligent":
     # =========================================================
 
     if st.button(
-        "🚀 Scanner les marchés",
+        "Scanner les marchés",
         type="primary",
         use_container_width=True
     ):
@@ -8200,7 +7871,7 @@ elif menu == "🔍 Scanner intelligent":
         # RÉSUMÉ DE LA REQUÊTE COMPRISE
         # =====================================================
 
-        st.markdown("### 🧠 Critères compris")
+        st.markdown("### Critères compris")
 
         criteres = []
 
@@ -8471,7 +8142,7 @@ elif menu == "🔍 Scanner intelligent":
         # RÉSULTATS
         # =====================================================
 
-        st.markdown("### 🚨 Opportunités détectées")
+        st.markdown("### Opportunités détectées")
 
         if not results:
 
@@ -8521,7 +8192,7 @@ elif menu == "🔍 Scanner intelligent":
             # DÉTAILS
             # =================================================
 
-            st.markdown("### 🧠 Détails des opportunités")
+            st.markdown("### Détails des opportunités")
 
             for r in results_affiches:
 
@@ -8583,7 +8254,7 @@ elif menu == "🔍 Scanner intelligent":
 
                     with p1:
                         st.metric(
-                            "📍 Entrée",
+                            "Entrée",
                             r["Entrée"]
                             if r["Entrée"] is not None
                             else "—"
@@ -8591,7 +8262,7 @@ elif menu == "🔍 Scanner intelligent":
 
                     with p2:
                         st.metric(
-                            "🛑 Stop Loss",
+                            "Stop Loss",
                             r["SL"]
                             if r["SL"] is not None
                             else "—"
@@ -8599,7 +8270,7 @@ elif menu == "🔍 Scanner intelligent":
 
                     with p3:
                         st.metric(
-                            "🎯 TP1",
+                            "TP1",
                             r["TP1"]
                             if r["TP1"] is not None
                             else "—"
@@ -8607,7 +8278,7 @@ elif menu == "🔍 Scanner intelligent":
 
                     with p4:
                         st.metric(
-                            "🎯 TP2",
+                            "TP2",
                             r["TP2"]
                             if r["TP2"] is not None
                             else "—"
@@ -8615,7 +8286,7 @@ elif menu == "🔍 Scanner intelligent":
 
                     with p5:
                         st.metric(
-                            "🎯 TP3",
+                            "TP3",
                             r["TP3"]
                             if r["TP3"] is not None
                             else "—"
@@ -8628,16 +8299,16 @@ elif menu == "🔍 Scanner intelligent":
                             f"{r['Raison']}"
          )
 elif menu=="⚖️ Comparaison":
-    st.title("⚖️ Comparaison"); c1,c2=st.columns(2)
+    st.title("Comparaison"); c1,c2=st.columns(2)
     with c1: cat1=st.selectbox("Cat 1",list(ASSETS.keys()),key="c1"); a1=st.selectbox("Actif 1",list(ASSETS[cat1].keys()),key="a1")
     with c2: cat2=st.selectbox("Cat 2",list(ASSETS.keys()),key="c2"); a2=st.selectbox("Actif 2",list(ASSETS[cat2].keys()),key="a2")
-    if st.button("⚖️ Comparer",type="primary",use_container_width=True):
+    if st.button("Comparer",type="primary",use_container_width=True):
         df1=charger_donnees(ASSETS[cat1][a1],cat1); df2=charger_donnees(ASSETS[cat2][a2],cat2)
         s1,sig1,_=prediscore(indicateurs(df1)); s2,sig2,_=prediscore(indicateurs(df2))
         st.metric(a1,f"{s1}/100",sig1); st.metric(a2,f"{s2}/100",sig2)
 
 elif menu=="💼 Portefeuille":
-    st.title("💼 Portefeuille démo")
+    st.title("Portefeuille démo")
     st.caption("Argent virtuel : teste tes idées sans risque. Capital de départ : 10 000 USD.")
     email_courant = st.session_state.get("user_email", "")
     portefeuille = _normaliser_portefeuille(st.session_state.portfolio)
@@ -8684,9 +8355,9 @@ elif menu=="💼 Portefeuille":
     total = st.session_state.cash + valeur_positions
     performance = total - CAPITAL_DEMO_INITIAL
     c1, c2, c3 = st.columns(3)
-    c1.metric("💵 Liquidités", f"${st.session_state.cash:,.2f}")
-    c2.metric("📦 Positions", f"${valeur_positions:,.2f}")
-    c3.metric("💼 Valeur totale", f"${total:,.2f}", f"{performance:+,.2f} $ ({performance / CAPITAL_DEMO_INITIAL * 100:+.2f} %)")
+    c1.metric("Liquidités", f"${st.session_state.cash:,.2f}")
+    c2.metric("Positions", f"${valeur_positions:,.2f}")
+    c3.metric("Valeur totale", f"${total:,.2f}", f"{performance:+,.2f} $ ({performance / CAPITAL_DEMO_INITIAL * 100:+.2f} %)")
 
     st.subheader("Mes positions")
     if lignes:
@@ -8700,8 +8371,8 @@ elif menu=="💼 Portefeuille":
     name = st.selectbox("Actif", list(ASSETS.get(cat, {}).keys()), key="port_asset")
     qty = st.number_input("Quantité", min_value=0.001, max_value=1_000_000.0, value=1.0, key="port_qty")
     b1, b2 = st.columns(2)
-    acheter = b1.button("🟢 Acheter", type="primary", use_container_width=True)
-    vendre = b2.button("🔴 Vendre", use_container_width=True)
+    acheter = b1.button("Acheter", type="primary", use_container_width=True)
+    vendre = b2.button("Vendre", use_container_width=True)
 
     if acheter or vendre:
         prix = _prix_actuel(name, cat)
@@ -8757,7 +8428,7 @@ elif menu=="💼 Portefeuille":
     else:
         st.info("Aucune opération pour le moment.")
 
-    with st.expander("♻️ Réinitialiser le portefeuille"):
+    with st.expander("Réinitialiser le portefeuille"):
         st.write("Toutes les positions et opérations seront effacées, et le solde revient à 10 000 USD.")
         confirmer = st.checkbox("Je confirme la réinitialisation", key="port_reset_ok")
         if st.button("Réinitialiser", disabled=not confirmer, use_container_width=True):
@@ -8773,7 +8444,7 @@ elif menu=="💼 Portefeuille":
 
 elif menu=="🛡️ Gestion du risque":
 
-    st.title("🛡️ Gestion du risque")
+    st.title("Gestion du risque")
     st.info("Protège ton capital en calculant automatiquement une taille de position adaptée au risque choisi.")
 
     # =========================
@@ -8808,7 +8479,7 @@ elif menu=="🛡️ Gestion du risque":
     # CHOIX DE L'ACTIF
     # =========================
 
-    st.subheader("📊 Actif à analyser")
+    st.subheader("Actif à analyser")
 
     cat_risk = st.selectbox(
         "Catégorie",
@@ -8919,7 +8590,7 @@ elif menu=="🛡️ Gestion du risque":
             # AFFICHAGE
             # =========================
 
-            st.subheader("📌 Analyse du risque")
+            st.subheader("Analyse du risque")
 
             c1, c2, c3 = st.columns(3)
 
@@ -8943,7 +8614,7 @@ elif menu=="🛡️ Gestion du risque":
             c1, c2 = st.columns(2)
 
             with c1:
-                st.markdown("### 🟢 Scénario ACHAT")
+                st.markdown("### Scénario ACHAT")
 
                 st.write(
                     f"**Entrée :** {prix_entree:,.4f}"
@@ -8958,7 +8629,7 @@ elif menu=="🛡️ Gestion du risque":
                 )
 
             with c2:
-                st.markdown("### 🔴 Scénario VENTE")
+                st.markdown("### Scénario VENTE")
 
                 st.write(
                     f"**Entrée :** {prix_entree:,.4f}"
@@ -8974,7 +8645,7 @@ elif menu=="🛡️ Gestion du risque":
 
             st.divider()
 
-            st.subheader("💰 Taille de position")
+            st.subheader("Taille de position")
 
             c1, c2 = st.columns(2)
 
@@ -8997,7 +8668,7 @@ elif menu=="🛡️ Gestion du risque":
 
 elif menu=="📊 Backtest":
 
-    st.title("📊 Backtest PrediTrade AI")
+    st.title("Backtest PrediTrade AI")
     st.write("Testez les performances de PrediTrade AI sur les données historiques.")
 
     # --------------------------------------------------------
@@ -9066,7 +8737,7 @@ elif menu=="📊 Backtest":
     # --------------------------------------------------------
 
     if st.button(
-        "🚀 LANCER LE BACKTEST",
+        "LANCER LE BACKTEST",
         type="primary",
         use_container_width=True
     ):
@@ -9142,7 +8813,7 @@ elif menu=="📊 Backtest":
                         # RÉSULTATS PRINCIPAUX
                         # ====================================
 
-                        st.subheader("📊 Résultats")
+                        st.subheader("Résultats")
 
                         capital_final = float(
                             resultat_bt["capital_final"]
@@ -9238,7 +8909,7 @@ elif menu=="📊 Backtest":
                         # ====================================
 
                         st.subheader(
-                            "📈 Courbe d'équité"
+                            "Courbe d'équité"
                         )
 
                         equity_df = resultat_bt.get(
@@ -9303,7 +8974,7 @@ elif menu=="📊 Backtest":
                         # ====================================
 
                         st.subheader(
-                            "📋 Statistiques détaillées"
+                            "Statistiques détaillées"
                         )
 
                         x1, x2, x3, x4 = st.columns(4)
@@ -9368,7 +9039,7 @@ elif menu=="📊 Backtest":
                         ):
 
                             st.subheader(
-                                "🧠 Performance par stratégie"
+                                "Performance par stratégie"
                             )
 
                             st.dataframe(
@@ -9391,7 +9062,7 @@ elif menu=="📊 Backtest":
                         ):
 
                             st.subheader(
-                                "🎯 Performance par signal"
+                                "Performance par signal"
                             )
 
                             st.dataframe(
@@ -9414,7 +9085,7 @@ elif menu=="📊 Backtest":
                         ):
 
                             st.subheader(
-                                "📐 Performance par biais"
+                                "Performance par biais"
                             )
 
                             st.dataframe(
@@ -9437,7 +9108,7 @@ elif menu=="📊 Backtest":
                         ):
 
                             st.subheader(
-                                "📑 Historique des trades"
+                                "Historique des trades"
                             )
 
                             st.dataframe(
@@ -9461,12 +9132,12 @@ elif menu=="📊 Backtest":
             st.exception(erreur)
 
 elif menu=="📚 Historique":
-    st.title("📚 Historique")
+    st.title("Historique")
     if st.session_state.history: st.dataframe(pd.DataFrame(st.session_state.history),use_container_width=True)
     else: st.info("Aucune analyse")
 
 elif menu=="🤖 Assistant IA":
-    st.title("🤖 Assistant IA")
+    st.title("Assistant IA")
     if not (st.session_state.is_premium or reglage_bool("gratuit_assistant_ia")): st.warning("🔒 Premium requis")
     else:
         q=st.text_area("Question")
@@ -9475,12 +9146,12 @@ elif menu=="🤖 Assistant IA":
             with st.spinner("IA..."): rep=assistant_gemini(q,ctx); st.markdown(rep)
 
 elif menu=="📄 Rapports":
-    st.title("📄 Rapports")
+    st.title("Rapports")
     if st.session_state.history: df=pd.DataFrame(st.session_state.history); st.dataframe(df); st.download_button("CSV",df.to_csv(index=False),"rapport.csv")
     else: st.info("Aucune donnée")
 
 elif menu=="🔔 Alertes":
-    st.title("🔔 Radar intelligent")
+    st.title("Radar intelligent")
     st.caption("Détection des opportunités avec plan de trade automatique.")
 
     # =========================================================
@@ -9500,13 +9171,13 @@ elif menu=="🔔 Alertes":
 
     with col1:
         seuil = st.slider(
-            "🎯 Score minimum",
+            "Score minimum",
             50, 95, 75
         )
 
     with col2:
         qualite_min = st.selectbox(
-            "🧠 Confiance minimale",
+            "Confiance minimale",
             ["Toutes", "Moyenne", "Élevée", "Très élevée"],
             index=1
         )
@@ -9514,7 +9185,7 @@ elif menu=="🔔 Alertes":
     # =========================================================
     # SCANNER
     # =========================================================
-    if st.button("🔍 Lancer le radar", use_container_width=True):
+    if st.button("Lancer le radar", use_container_width=True):
 
         if not choisis:
             st.warning("⚠️ Sélectionne au moins un actif.")
@@ -9727,7 +9398,7 @@ elif menu=="🔔 Alertes":
                     st.write(
                      f"🏅 **Niveau :** {alerte['Niveau approche']}"
                    )
-                    st.markdown("### 🎯 Plan de trade")
+                    st.markdown("### Plan de trade")
                     p1, p2, p3, p4 = st.columns(4)
                     with p1:
                       st.metric(
@@ -9761,7 +9432,7 @@ elif menu=="🔔 Alertes":
                 # TABLEAU
                 # =====================================================
                 st.markdown("---")
-                st.markdown("### 📋 Vue globale des opportunités")
+                st.markdown("### Vue globale des opportunités")
 
                 st.dataframe(
                     df_alertes,
@@ -9786,14 +9457,14 @@ elif menu == "🔔 Notifications":
     notifications = st.session_state.get("notifications", [])
     pref = st.session_state.notification_preferences
 
-    st.title("🔔 Centre de notifications")
+    st.title("Centre de notifications")
     st.caption("Surveillance intelligente des opportunités détectées par PrediTrade AI.")
 
     # =========================================================
     # CONFIGURATION
     # =========================================================
 
-    with st.expander("⚙️ Configuration de la surveillance", expanded=False):
+    with st.expander("Configuration de la surveillance", expanded=False):
 
         col1, col2 = st.columns(2)
 
@@ -9804,7 +9475,7 @@ elif menu == "🔔 Notifications":
             )
 
             pref["threshold"] = st.slider(
-                "🎯 Seuil PrediScore",
+                "Seuil PrediScore",
                 50,
                 95,
                 pref.get("threshold", 75)
@@ -9812,7 +9483,7 @@ elif menu == "🔔 Notifications":
 
         with col2:
             pref["min_confidence"] = st.selectbox(
-                "🧠 Confiance minimale",
+                "Confiance minimale",
                 ["Faible", "Moyenne", "Élevée", "Très élevée"],
                 index=[
                     "Faible",
@@ -9825,7 +9496,7 @@ elif menu == "🔔 Notifications":
             )
 
             pref["min_quality"] = st.slider(
-                "🏅 Qualité minimale du setup",
+                "Qualité minimale du setup",
                 0,
                 100,
                 pref.get("min_quality", 60)
@@ -9870,19 +9541,19 @@ elif menu == "🔔 Notifications":
 
     with col1:
         st.metric(
-            "🔔 Alertes",
+            "Alertes",
             len(notifications)
         )
 
     with col2:
         st.metric(
-            "🚨 Urgentes",
+            "Urgentes",
             len(urgentes)
         )
 
     with col3:
         st.metric(
-            "📈 Renforcées",
+            "Renforcées",
             len(renforcees)
         )
 
@@ -9890,10 +9561,10 @@ elif menu == "🔔 Notifications":
     # VERIFICATION
     # =========================================================
 
-    st.markdown("### 🔎 Surveillance")
+    st.markdown("### Surveillance")
 
     if st.button(
-        "🚀 Vérifier les marchés maintenant",
+        "Vérifier les marchés maintenant",
         use_container_width=True
     ):
 
@@ -9919,7 +9590,7 @@ elif menu == "🔔 Notifications":
     # FILTRES
     # =========================================================
 
-    st.markdown("### 🔍 Filtrer les alertes")
+    st.markdown("### Filtrer les alertes")
 
     filtre_col1, filtre_col2 = st.columns(2)
 
@@ -9972,7 +9643,7 @@ elif menu == "🔔 Notifications":
     # LISTE DES ALERTES
     # =========================================================
 
-    st.markdown("### 🚨 Alertes détectées")
+    st.markdown("### Alertes détectées")
 
     if not alertes_affichees:
 
@@ -10073,7 +9744,7 @@ elif menu == "🔔 Notifications":
     # HISTORIQUE
     # =========================================================
 
-    with st.expander("📚 Historique des notifications"):
+    with st.expander("Historique des notifications"):
 
         if notifications:
 
@@ -10101,7 +9772,7 @@ elif menu == "🔔 Notifications":
                 "Aucun historique de notification."
 )
 elif menu=="⚙️ Paiement":
-    st.title("⚙️ Paiement Premium")
+    st.title("Paiement Premium")
     email_courant = st.session_state.get("user_email", "")
 
     if not CAMPAY_OK:
@@ -10118,7 +9789,7 @@ elif menu=="⚙️ Paiement":
                 "📱 Un paiement est en attente. Valide-le sur ton téléphone "
                 "(composer le code reçu ou confirmer la notification), puis clique sur Vérifier."
             )
-            if st.button("🔄 Vérifier mon paiement", type="primary", use_container_width=True):
+            if st.button("Vérifier mon paiement", type="primary", use_container_width=True):
                 with st.spinner("Vérification auprès de CamPay..."):
                     if verifier_paiements_en_attente(email_courant):
                         st.success("✅ Paiement confirmé ! Ton compte est maintenant Premium.")
@@ -10184,7 +9855,7 @@ elif menu=="⚙️ Paiement":
                         print(f"Erreur paiement CamPay : {e}")
                         st.error("Une erreur est survenue pendant le paiement. Réessaie dans un instant.")
 elif menu=="🔗 Connexions aux plateformes":
-    st.title("🔗 Connexions aux plateformes")
+    st.title("Connexions aux plateformes")
     st.caption("Connectez votre compte de trading à PrediTrade AI en toute sécurité.")
 
     st.divider()
@@ -10192,7 +9863,7 @@ elif menu=="🔗 Connexions aux plateformes":
     # ==============================
     # BINANCE
     # ==============================
-    st.subheader("🟡 Binance")
+    st.subheader("Binance")
 
     st.write("Connectez votre compte Binance à PrediTrade AI.")
 
@@ -10210,7 +9881,7 @@ elif menu=="🔗 Connexions aux plateformes":
         st.write("")
         st.write("")
         if st.button(
-            "🟡 Connecter Binance",
+            "Connecter Binance",
             type="primary",
             use_container_width=True
         ):
@@ -10222,7 +9893,7 @@ elif menu=="🔗 Connexions aux plateformes":
     # ==============================
     if st.session_state.get("binance_connection_started", False):
         st.divider()
-        st.subheader("🔐 Connexion Binance")
+        st.subheader("Connexion Binance")
 
         st.warning(
             "La connexion sécurisée Binance OAuth sera activée "
@@ -10239,7 +9910,7 @@ elif menu=="🔗 Connexions aux plateformes":
     # ==============================
     # AUTRES PLATEFORMES
     # ==============================
-    st.subheader("🌐 Autres plateformes")
+    st.subheader("Autres plateformes")
 
     c1, c2 = st.columns(2)
 
@@ -10253,7 +9924,7 @@ elif menu=="🔗 Connexions aux plateformes":
 # 👤 MON PROFIL
 # ============================================================
 if menu == "👤 Mon profil":
-    st.title("👤 Mon profil")
+    st.title("Mon profil")
     email_courant = st.session_state.get("user_email", "")
     try:
         infos = get_user(email_courant) or {}
@@ -10292,7 +9963,7 @@ if menu == "👤 Mon profil":
         actuel = st.text_input("Mot de passe actuel", type="password")
         nouveau = st.text_input("Nouveau mot de passe", type="password")
         confirmation = st.text_input("Confirmer le nouveau mot de passe", type="password")
-        if st.form_submit_button("💾 Changer le mot de passe", type="primary"):
+        if st.form_submit_button("Changer le mot de passe", type="primary"):
             if len(nouveau) < 6:
                 st.error("Le nouveau mot de passe doit contenir au moins 6 caractères.")
             elif nouveau != confirmation:
@@ -10310,7 +9981,7 @@ if menu == "👤 Mon profil":
     st.divider()
     st.subheader("Sécurité")
     st.write("Tu restes connecté 30 jours sur chaque appareil. En cas de doute, déconnecte-les tous.")
-    if st.button("🔒 Se déconnecter de tous les appareils", use_container_width=True):
+    if st.button("Se déconnecter de tous les appareils", use_container_width=True):
         try:
             supprimer_toutes_les_sessions(email_courant)
         except Exception as e:
@@ -10323,7 +9994,7 @@ if menu == "👤 Mon profil":
 # 🛠️ BACK-OFFICE (administrateurs uniquement)
 # ============================================================
 if menu == "🛠️ Administration" and st.session_state.get("is_admin"):
-    st.title("🛠️ Administration")
+    st.title("Administration")
     onglet_reglages, onglet_users, onglet_paiements = st.tabs(["Réglages", "Utilisateurs", "Paiements"])
 
     with onglet_reglages:
@@ -10339,7 +10010,7 @@ if menu == "🛠️ Administration" and st.session_state.get("is_admin"):
             st.markdown("**Alertes automatiques sur téléphone**")
             alertes_auto = st.checkbox("Surveiller les marchés automatiquement (toutes les 15 min)", value=reglage_bool("alertes_auto"))
             alertes_gratuit = st.checkbox("Alertes automatiques aussi pour les comptes gratuits", value=reglage_bool("gratuit_alertes_auto"))
-            if st.form_submit_button("💾 Enregistrer les réglages", type="primary"):
+            if st.form_submit_button("Enregistrer les réglages", type="primary"):
                 try:
                     sauver_reglages({
                         "premium_prix_xaf": int(prix), "premium_duree_jours": int(duree),
@@ -10393,13 +10064,13 @@ if menu == "🛠️ Administration" and st.session_state.get("is_admin"):
             a1, a2 = st.columns(2)
             jours = a1.number_input("Jours de Premium à offrir", min_value=1, step=1,
                                     value=reglage_int("premium_duree_jours"), key="admin_jours")
-            if a1.button("➕ Offrir du Premium", use_container_width=True):
+            if a1.button("Offrir du Premium", use_container_width=True):
                 fin = prolonger_premium(cible, jours)
                 st.success(f"Premium de {cible} prolongé jusqu'au {fin.strftime('%d/%m/%Y')}.")
-            if a2.button("➖ Retirer le Premium", use_container_width=True):
+            if a2.button("Retirer le Premium", use_container_width=True):
                 retirer_premium(cible)
                 st.success(f"Premium retiré pour {cible}.")
-            if a1.button("📲 Envoyer une notification de test", use_container_width=True):
+            if a1.button("Envoyer une notification de test", use_container_width=True):
                 if not _firebase_app():
                     st.error("Firebase n'est pas configuré : ajoute [firebase_service_account] dans les secrets.")
                 else:

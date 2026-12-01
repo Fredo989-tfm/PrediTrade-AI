@@ -1,0 +1,19 @@
+# Thème de l'interface PrediTrade AI (terminal sobre)
+[theme]
+base = "dark"
+primaryColor = "#2DD4BF"
+backgroundColor = "#0A0E13"
+secondaryBackgroundColor = "#111922"
+textColor = "#E6EDF3"
+borderColor = "#1F2A36"
+linkColor = "#5EEAD4"
+baseRadius = "9px"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+codeFont = "IBM Plex Mono:https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap"
+
+[theme.sidebar]
+backgroundColor = "#0D131A"
+secondaryBackgroundColor = "#111922"
+
+[client]
+toolbarMode = "minimal"
