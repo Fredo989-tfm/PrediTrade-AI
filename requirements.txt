@@ -12,3 +12,4 @@ psycopg[binary]
 extra-streamlit-components
 
 bcrypt
+cryptography

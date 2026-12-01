@@ -501,6 +501,267 @@ def init_db():
                     updated_at TEXT NOT NULL
                 )
             """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS platform_connections (
+                    email TEXT NOT NULL,
+                    plateforme TEXT NOT NULL,
+                    api_key_chiffree TEXT NOT NULL,
+                    secret_chiffre TEXT NOT NULL,
+                    permissions TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (email, plateforme)
+                )
+            """)
+
+
+# ============================================================
+# CONNEXION BINANCE (clé API personnelle, lecture seule)
+# ============================================================
+BINANCE_API_HOTES = ["https://api.binance.com", "https://api-gcp.binance.com"]
+STABLECOINS_USD = {"USDT", "USDC", "FDUSD", "BUSD", "TUSD", "DAI", "USDP", "USD1"}
+
+
+class BinanceErreur(Exception):
+    """Erreur Binance avec un message lisible pour l'utilisateur."""
+
+
+def _lire_secret(nom):
+    """Lit un secret dans .streamlit/secrets.toml, sinon dans les variables d'environnement."""
+    try:
+        valeur = st.secrets.get(nom)
+        if valeur:
+            return str(valeur)
+    except Exception:
+        pass
+    import os
+    return os.environ.get(nom) or None
+
+
+def _chiffreur_binance():
+    """Retourne l'outil de chiffrement des clés API, ou None si le secret est absent."""
+    cle = _lire_secret("BINANCE_CLE_CHIFFREMENT")
+    if not cle:
+        return None
+    from cryptography.fernet import Fernet
+    return Fernet(cle.encode())
+
+
+def chiffrer_texte(texte, chiffreur):
+    return chiffreur.encrypt(texte.encode()).decode()
+
+
+def dechiffrer_texte(texte, chiffreur):
+    return chiffreur.decrypt(texte.encode()).decode()
+
+
+def signer_requete_binance(requete, secret):
+    """Signature HMAC-SHA256 exigée par Binance pour les requêtes privées."""
+    return hmac.new(secret.encode(), requete.encode(), hashlib.sha256).hexdigest()
+
+
+def message_erreur_binance(code, message=""):
+    """Traduit les codes d'erreur Binance les plus courants."""
+    messages = {
+        -2014: "La clé API n'a pas le bon format. Vérifie que tu l'as copiée en entier.",
+        -2015: "Clé API refusée : clé ou secret incorrect, clé supprimée, ou adresse IP du serveur non autorisée sur Binance.",
+        -1022: "Signature refusée : la clé secrète ne correspond pas à la clé API.",
+        -1021: "L'horloge du serveur n'est pas à l'heure. Réessaie dans un instant.",
+        -1003: "Trop de requêtes vers Binance. Réessaie dans une minute.",
+    }
+    return messages.get(code) or f"Binance a refusé la demande ({code}) : {message}"
+
+
+def binance_requete_signee(chemin, cle_api, secret, params=None, decalage_ms=0):
+    """Appelle un point d'accès privé de Binance en lecture (GET signé)."""
+    params = dict(params or {})
+    params["timestamp"] = int(time.time() * 1000) + decalage_ms
+    params["recvWindow"] = 10000
+    requete = urllib.parse.urlencode(params)
+    requete += "&signature=" + signer_requete_binance(requete, secret)
+    derniere_erreur = None
+    for hote in BINANCE_API_HOTES:
+        try:
+            r = requests.get(
+                f"{hote}{chemin}?{requete}",
+                headers={"X-MBX-APIKEY": cle_api},
+                timeout=15,
+            )
+        except requests.RequestException as e:
+            derniere_erreur = e
+            continue
+        if r.status_code == 451:
+            raise BinanceErreur("Binance n'est pas accessible depuis le pays où se trouve le serveur.")
+        try:
+            donnees = r.json()
+        except ValueError:
+            raise BinanceErreur(f"Réponse inattendue de Binance (code HTTP {r.status_code}).")
+        if isinstance(donnees, dict) and "code" in donnees and r.status_code >= 400:
+            if donnees["code"] == -1021 and decalage_ms == 0:
+                # Horloge du serveur décalée : on se cale sur l'heure de Binance et on réessaie.
+                heure = requests.get(f"{hote}/api/v3/time", timeout=10).json()["serverTime"]
+                return binance_requete_signee(
+                    chemin, cle_api, secret, params={k: v for k, v in params.items()
+                                                     if k not in ("timestamp", "recvWindow")},
+                    decalage_ms=heure - int(time.time() * 1000) or 1,
+                )
+            raise BinanceErreur(message_erreur_binance(donnees["code"], donnees.get("msg", "")))
+        return donnees
+    raise BinanceErreur(f"Impossible de joindre Binance : {derniere_erreur}")
+
+
+def controler_permissions_binance(restrictions, trading_autorise=False):
+    """Vérifie qu'une clé API respecte les règles de PrediTrade.
+
+    Retourne (acceptée, liste de messages bloquants, liste d'avertissements)."""
+    bloquants, avertissements = [], []
+    if not restrictions.get("enableReading", False):
+        bloquants.append("La case « Activer la lecture » (Enable Reading) n'est pas cochée sur cette clé.")
+    if restrictions.get("enableWithdrawals", False):
+        bloquants.append("Cette clé autorise les retraits. Décoche « Activer les retraits » sur Binance.")
+    if restrictions.get("enableInternalTransfer", False) or restrictions.get("permitsUniversalTransfer", False):
+        bloquants.append("Cette clé autorise les transferts. Décoche les options de transfert sur Binance.")
+    trading = any(restrictions.get(k, False) for k in (
+        "enableSpotAndMarginTrading", "enableMargin", "enableFutures", "enableVanillaOptions",
+        "enablePortfolioMarginTrading",
+    ))
+    if trading and not trading_autorise:
+        bloquants.append(
+            "Cette clé autorise le trading. PrediTrade n'a besoin que de la lecture : "
+            "décoche « Activer le trading spot et sur marge » et les options Futures."
+        )
+    if not restrictions.get("ipRestrict", False):
+        avertissements.append(
+            "Conseil : sur Binance, limite cette clé à l'adresse IP du serveur PrediTrade "
+            "pour qu'elle ne fonctionne nulle part ailleurs."
+        )
+    return (not bloquants), bloquants, avertissements
+
+
+def valoriser_soldes_binance(soldes, prix):
+    """Calcule la valeur en USD de chaque actif détenu.
+
+    soldes : liste {"asset", "free", "locked"} renvoyée par /api/v3/account.
+    prix : dictionnaire symbole -> prix (ex. {"BTCUSDT": 65000.0}).
+    Retourne (lignes triées par valeur décroissante, total en USD)."""
+    lignes, total = [], 0.0
+    for s in soldes:
+        actif = str(s.get("asset", "")).upper()
+        quantite = float(s.get("free", 0) or 0) + float(s.get("locked", 0) or 0)
+        if quantite <= 0:
+            continue
+        if actif.startswith("LD") and len(actif) > 2:
+            actif_prix = actif[2:]          # actifs en Simple Earn (ex. LDBTC)
+        else:
+            actif_prix = actif
+        if actif_prix in STABLECOINS_USD:
+            prix_usd = 1.0
+        else:
+            prix_usd = prix.get(f"{actif_prix}USDT") or prix.get(f"{actif_prix}USDC") or prix.get(f"{actif_prix}FDUSD")
+        valeur = quantite * prix_usd if prix_usd else None
+        if valeur:
+            total += valeur
+        lignes.append({
+            "actif": actif,
+            "quantite": quantite,
+            "bloque": float(s.get("locked", 0) or 0),
+            "prix_usd": prix_usd,
+            "valeur_usd": valeur,
+        })
+    lignes.sort(key=lambda l: l["valeur_usd"] or 0, reverse=True)
+    return lignes, total
+
+
+def enregistrer_connexion_plateforme(email, plateforme, cle_api, secret, permissions):
+    chiffreur = _chiffreur_binance()
+    if chiffreur is None:
+        raise BinanceErreur("Le secret BINANCE_CLE_CHIFFREMENT n'est pas configuré sur le serveur.")
+    maintenant = datetime.now().isoformat()
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO platform_connections
+                    (email, plateforme, api_key_chiffree, secret_chiffre, permissions, created_at, updated_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (email, plateforme) DO UPDATE SET
+                    api_key_chiffree = EXCLUDED.api_key_chiffree,
+                    secret_chiffre = EXCLUDED.secret_chiffre,
+                    permissions = EXCLUDED.permissions,
+                    updated_at = EXCLUDED.updated_at
+                """,
+                (email.strip().lower(), plateforme, chiffrer_texte(cle_api, chiffreur),
+                 chiffrer_texte(secret, chiffreur), json.dumps(permissions), maintenant, maintenant),
+            )
+
+
+def charger_connexion_plateforme(email, plateforme):
+    """Retourne {"cle_api", "secret", "permissions", "depuis"} ou None."""
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT api_key_chiffree, secret_chiffre, permissions, created_at
+                FROM platform_connections WHERE email = %s AND plateforme = %s
+                """,
+                (email.strip().lower(), plateforme),
+            )
+            ligne = cur.fetchone()
+    if not ligne:
+        return None
+    chiffreur = _chiffreur_binance()
+    if chiffreur is None:
+        raise BinanceErreur("Le secret BINANCE_CLE_CHIFFREMENT n'est pas configuré sur le serveur.")
+    try:
+        return {
+            "cle_api": dechiffrer_texte(ligne[0], chiffreur),
+            "secret": dechiffrer_texte(ligne[1], chiffreur),
+            "permissions": json.loads(ligne[2] or "{}"),
+            "depuis": ligne[3],
+        }
+    except Exception:
+        raise BinanceErreur(
+            "Impossible de lire la clé enregistrée (le secret de chiffrement a changé). "
+            "Déconnecte puis reconnecte Binance."
+        )
+
+
+def supprimer_connexion_plateforme(email, plateforme):
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM platform_connections WHERE email = %s AND plateforme = %s",
+                (email.strip().lower(), plateforme),
+            )
+
+
+def binance_portefeuille(cle_api, secret):
+    """Soldes réels du compte Spot Binance valorisés en USD."""
+    compte = binance_requete_signee("/api/v3/account", cle_api, secret, {"omitZeroBalances": "true"})
+    try:
+        prix = {p["symbol"]: float(p["price"]) for p in
+                requests.get(f"{BINANCE_API_HOTES[0]}/api/v3/ticker/price", timeout=15).json()}
+    except Exception:
+        prix = {}
+    lignes, total = valoriser_soldes_binance(compte.get("balances", []), prix)
+    return {"lignes": lignes, "total_usd": total, "maj": datetime.now()}
+
+
+def portefeuille_binance_utilisateur(email, forcer=False):
+    """Portefeuille Binance de l'utilisateur connecté, gardé 60 secondes en mémoire.
+
+    Retourne None si aucun compte Binance n'est connecté."""
+    cache = st.session_state.get("_binance_cache")
+    if cache and not forcer and cache.get("email") == email and \
+            (datetime.now() - cache["donnees"]["maj"]).total_seconds() < 60:
+        return cache["donnees"]
+    connexion = charger_connexion_plateforme(email, "binance")
+    if not connexion:
+        st.session_state.pop("_binance_cache", None)
+        return None
+    donnees = binance_portefeuille(connexion["cle_api"], connexion["secret"])
+    st.session_state["_binance_cache"] = {"email": email, "donnees": donnees}
+    return donnees
 
 
 # ============================================================
@@ -5367,6 +5628,17 @@ if menu == "📊 Tableau de bord":
         if not n.get("lu") and "URGENTE" in str(n.get("niveau", ""))
     )
 
+    solde_reel_tdb, erreur_reel_tdb = None, None
+    if not mode_demo and _chiffreur_binance() is not None:
+        try:
+            solde_reel_tdb = portefeuille_binance_utilisateur(st.session_state.get("user_email", ""))
+        except BinanceErreur as e:
+            erreur_reel_tdb = "Binance : voir la page Plateformes"
+            print(f"Erreur solde Binance (tableau de bord) : {e}")
+        except Exception as e:
+            erreur_reel_tdb = "Binance ne répond pas"
+            print(f"Erreur solde Binance (tableau de bord) : {e}")
+
     with st.container(key="pt_kpis"):
         k1, k2, k3, k4 = st.columns(4)
         with k1:
@@ -5376,8 +5648,14 @@ if menu == "📊 Tableau de bord":
                     f"{perf_pct_tdb:+.2f} % depuis le départ".replace(".", ","),
                     classe_sous="pt-up" if perf_tdb >= 0 else "pt-down",
                 ), unsafe_allow_html=True)
+            elif solde_reel_tdb is not None:
+                st.markdown(_kpi(
+                    "Solde réel Binance", _fmt_usd(solde_reel_tdb["total_usd"]),
+                    f"{len(solde_reel_tdb['lignes'])} actif(s) · compte Spot",
+                ), unsafe_allow_html=True)
             else:
-                st.markdown(_kpi("Solde réel", "—", "Aucune plateforme connectée"), unsafe_allow_html=True)
+                st.markdown(_kpi("Solde réel", "—", erreur_reel_tdb or "Aucune plateforme connectée"),
+                            unsafe_allow_html=True)
         with k2:
             if mode_demo:
                 st.markdown(_kpi(
@@ -5386,7 +5664,10 @@ if menu == "📊 Tableau de bord":
                     classe_valeur="pt-up" if perf_tdb >= 0 else "pt-down",
                 ), unsafe_allow_html=True)
             else:
-                st.markdown(_kpi("Résultat", "—", "Disponible après connexion"), unsafe_allow_html=True)
+                st.markdown(_kpi(
+                    "Résultat", "—",
+                    "Non calculé pour un compte réel" if solde_reel_tdb is not None else "Disponible après connexion",
+                ), unsafe_allow_html=True)
         with k3:
             st.markdown(_kpi(
                 "Analyses réalisées", str(len(historique)),
@@ -9977,8 +10258,12 @@ elif menu=="⚙️ Paiement":
                         st.error("Une erreur est survenue pendant le paiement. Réessaie dans un instant.")
 elif menu=="🔗 Connexions aux plateformes":
     st.title("Connexions aux plateformes")
-    st.caption("Connectez votre compte de trading à PrediTrade AI en toute sécurité.")
+    st.caption(
+        "Connectez votre compte de trading pour voir votre solde réel dans PrediTrade AI. "
+        "La connexion est en lecture seule : PrediTrade ne peut ni passer d'ordre, ni retirer, ni transférer."
+    )
 
+    email_plateformes = st.session_state.get("user_email", "")
     st.divider()
 
     # ==============================
@@ -9986,45 +10271,129 @@ elif menu=="🔗 Connexions aux plateformes":
     # ==============================
     st.subheader("Binance")
 
-    st.write("Connectez votre compte Binance à PrediTrade AI.")
-
-    c1, c2 = st.columns([3, 1])
-
-    with c1:
-        st.info(
-            "Connexion sécurisée\n\n"
-            "PrediTrade demandera uniquement les autorisations nécessaires.\n"
-            "🚫 Aucun retrait\n"
-            "🚫 Aucun transfert"
+    if _chiffreur_binance() is None:
+        st.error(
+            "La connexion Binance n'est pas encore activée sur ce serveur : "
+            "l'administrateur doit ajouter le secret BINANCE_CLE_CHIFFREMENT."
         )
+        connexion_binance = None
+    else:
+        try:
+            connexion_binance = charger_connexion_plateforme(email_plateformes, "binance")
+        except BinanceErreur as e:
+            st.error(str(e))
+            connexion_binance = None
+            if st.button("Supprimer la clé enregistrée", key="binance_supprimer_illisible"):
+                supprimer_connexion_plateforme(email_plateformes, "binance")
+                st.rerun()
+        except Exception as e:
+            print(f"Erreur lecture connexion Binance : {e}")
+            st.error("Impossible de lire votre connexion Binance pour le moment.")
+            connexion_binance = None
 
-    with c2:
-        st.write("")
-        st.write("")
-        if st.button(
-            "Connecter Binance",
-            type="primary",
-            use_container_width=True
-        ):
-            st.session_state["binance_connection_started"] = True
-            st.info("Préparation de la connexion Binance...")
-
-    # ==============================
-    # ÉTAT DE LA CONNEXION
-    # ==============================
-    if st.session_state.get("binance_connection_started", False):
-        st.divider()
-        st.subheader("Connexion Binance")
-
-        st.warning(
-            "La connexion sécurisée Binance OAuth sera activée "
-            "dès que PrediTrade AI aura obtenu les accès nécessaires auprès de Binance."
+    if connexion_binance:
+        depuis = _date_ou_none(connexion_binance.get("depuis"))
+        st.success(
+            "Compte Binance connecté en lecture seule"
+            + (f" depuis le {depuis.strftime('%d/%m/%Y')}." if depuis else ".")
         )
+        b1, b2, _ = st.columns([1, 1, 2])
+        with b1:
+            actualiser = st.button("Actualiser le solde", icon=":material/refresh:",
+                                   use_container_width=True, key="binance_actualiser")
+        with b2:
+            if st.button("Déconnecter Binance", icon=":material/link_off:",
+                         use_container_width=True, key="binance_deconnecter"):
+                supprimer_connexion_plateforme(email_plateformes, "binance")
+                st.session_state.pop("_binance_cache", None)
+                st.success("Binance déconnecté. Pense aussi à supprimer la clé API sur Binance.")
+                st.rerun()
 
-        st.caption(
-            "Vous serez ensuite redirigé vers Binance pour autoriser "
-            "PrediTrade AI, puis automatiquement renvoyé vers l'application."
-        )
+        try:
+            with st.spinner("Lecture du solde Binance..."):
+                porte_binance = portefeuille_binance_utilisateur(email_plateformes, forcer=actualiser)
+        except BinanceErreur as e:
+            st.error(str(e))
+            porte_binance = None
+        except Exception as e:
+            print(f"Erreur solde Binance : {e}")
+            st.error("Binance ne répond pas pour le moment. Réessaie dans un instant.")
+            porte_binance = None
+
+        if porte_binance:
+            total_txt = f"{porte_binance['total_usd']:,.2f}".replace(",", " ").replace(".", ",")
+            m1, m2 = st.columns(2)
+            m1.metric("Valeur totale (Spot)", f"{total_txt} $")
+            m2.metric("Actifs détenus", len(porte_binance["lignes"]))
+            if porte_binance["lignes"]:
+                tableau = pd.DataFrame([{
+                    "Actif": l["actif"],
+                    "Quantité": l["quantite"],
+                    "Dont bloqué (ordres)": l["bloque"],
+                    "Prix (USD)": l["prix_usd"],
+                    "Valeur (USD)": l["valeur_usd"],
+                } for l in porte_binance["lignes"]])
+                st.dataframe(
+                    tableau, hide_index=True, use_container_width=True,
+                    column_config={
+                        "Quantité": st.column_config.NumberColumn(format="%.8g"),
+                        "Dont bloqué (ordres)": st.column_config.NumberColumn(format="%.8g"),
+                        "Prix (USD)": st.column_config.NumberColumn(format="%.4f"),
+                        "Valeur (USD)": st.column_config.NumberColumn(format="%.2f"),
+                    },
+                )
+            else:
+                st.info("Aucun actif sur le compte Spot Binance.")
+            st.caption(
+                f"Mis à jour à {porte_binance['maj'].strftime('%H:%M:%S')}. "
+                "Seul le compte Spot (et Simple Earn) est affiché ; les comptes Futures et Financement ne le sont pas."
+            )
+
+    elif _chiffreur_binance() is not None:
+        with st.expander("Comment créer une clé API en lecture seule sur Binance", expanded=True):
+            st.markdown(
+                "1. Sur Binance (site ou application), ouvre **Profil → Gestion des API**.\n"
+                "2. Clique sur **Créer une API**, choisis **Générée par le système** et donne-lui un nom, "
+                "par exemple *PrediTrade*.\n"
+                "3. Dans les autorisations, laisse **uniquement « Activer la lecture »** cochée. "
+                "Ne coche ni le trading, ni les retraits, ni les transferts.\n"
+                "4. Conseillé : choisis **« Restreindre l'accès aux IP de confiance »** et indique "
+                "l'adresse IP publique du serveur PrediTrade.\n"
+                "5. Copie la **clé API** et la **clé secrète** ci-dessous. La clé secrète n'est affichée "
+                "qu'une seule fois par Binance."
+            )
+        with st.form("form_binance", clear_on_submit=True):
+            cle_api_saisie = st.text_input("Clé API", type="password")
+            secret_saisi = st.text_input("Clé secrète", type="password")
+            envoyer = st.form_submit_button("Connecter Binance", type="primary", use_container_width=True)
+        if envoyer:
+            cle_api_saisie, secret_saisi = cle_api_saisie.strip(), secret_saisi.strip()
+            if not cle_api_saisie or not secret_saisi:
+                st.error("Renseigne la clé API et la clé secrète.")
+            else:
+                try:
+                    with st.spinner("Vérification de la clé auprès de Binance..."):
+                        restrictions = binance_requete_signee(
+                            "/sapi/v1/account/apiRestrictions", cle_api_saisie, secret_saisi
+                        )
+                    acceptee, bloquants, avertissements = controler_permissions_binance(restrictions)
+                    if not acceptee:
+                        st.error("Clé refusée pour ta sécurité :\n\n- " + "\n- ".join(bloquants))
+                    else:
+                        enregistrer_connexion_plateforme(
+                            email_plateformes, "binance", cle_api_saisie, secret_saisi,
+                            {k: v for k, v in restrictions.items() if isinstance(v, bool)},
+                        )
+                        st.session_state.pop("_binance_cache", None)
+                        for a in avertissements:
+                            st.warning(a)
+                        st.success("Binance connecté. Ton solde réel s'affiche maintenant ici et sur le tableau de bord en mode Réel.")
+                        st.rerun()
+                except BinanceErreur as e:
+                    st.error(str(e))
+                except Exception as e:
+                    print(f"Erreur connexion Binance : {e}")
+                    st.error("La connexion à Binance a échoué. Réessaie dans un instant.")
 
     st.divider()
 
