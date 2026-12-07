@@ -313,7 +313,9 @@ def afficher():
                 for n in reversed(notifications_tdb[-4:]):
                     niveau = str(n.get("niveau", ""))
                     couleur = "#FBBF24" if "URGENTE" in niveau else "#2DD4BF" if "IMPORTANTE" in niveau else "#5B6B7C"
-                    titre = f'{n.get("actif", "")} : {re.sub(r"^[^\wÀ-ÿ]+", "", str(n.get("signal", ""))).strip()}'
+                    actif = n.get("actif", "")
+                    signal_nettoye = re.sub(r"^[^\wÀ-ÿ]+", "", str(n.get("signal", ""))).strip()
+                    titre = f'{actif} : {signal_nettoye}'
                     meta = f'PrediScore {n.get("score", "—")} · {str(n.get("date", ""))[:16]}'
                     blocs.append(
                         f'<div class="pt-alert"><span class="pt-dot" style="background:{couleur}"></span>'
