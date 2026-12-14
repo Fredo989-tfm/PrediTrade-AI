@@ -23,7 +23,6 @@ from preditrade.interface import _usd, afficher_verdict, section_detaillee
 from preditrade.marche import charger_donnees
 from preditrade.reglages import analyses_du_jour, reglage_int
 
-
 def afficher():
     # MODE TEST = True -> limite 3/jour désactivée, tu peux tester illimité
     # MODE TEST = False -> limite 3/jour + Premium réactivés
@@ -41,14 +40,19 @@ def afficher():
         list(ASSETS[cat].keys()),
         key="ia_asset"
     )
-    _limite_gratuite = reglage_limite_analyses_gratuites() or 2
-    if not MODE_TEST and not st.session_state.get("is_premium"):
-        _limite_gratuite = reglage_int("gratuit_analyses_par_jour") 
+    _limite_gratuite = 2
+    try:
+        _v = reglage_int("gratuit_analyses_par_jour")
+        if _v is not None:
+            _limite_gratuite = int(_v)
+    except Exception:
+        _limite_gratuite = 2
     try:
         _deja_faites = analyses_du_jour(st.session_state.get("user_email", ""))
     except Exception:
         _deja_faites = 0
-    st.caption(f"Version gratuite : {min(_deja_faites or 0, _limite_gratuite)}/{_limite_gratuite} analyses utilisées aujourd'hui.")
+    if not MODE_TEST:
+        st.caption(f"Version gratuite : {min(int(_deja_faites or 0), int(_limite_gratuite))}/{int(_limite_gratuite)} analyses utilisées aujourd'hui.")
 
     if st.button(
         "Lancer l'analyse",
@@ -61,7 +65,6 @@ def afficher():
                 f"Tu as utilisé tes {_limite_gratuite} analyses gratuites du jour. "
                 "Reviens demain ou passe Premium pour des analyses illimitées."
             )
-            st.stop()
             st.stop()
 
         with st.spinner("PrediTrade AI analyse..."):
@@ -83,7 +86,7 @@ def afficher():
                 st.stop()
 
             ind = indicateurs(df)
-                       # ============================================================
+            # ============================================================
             # 📐 RECONNAISSANCE DES PATTERNS GRAPHIQUES — ÉTAPE 5
             # ============================================================
 
@@ -2020,7 +2023,6 @@ def afficher():
                 )
             with _zone_verdict:
                 afficher_verdict(name, score, signal_final, plan, prix)
-
 
                         # ============================================================
             # 📝 HISTORIQUE
