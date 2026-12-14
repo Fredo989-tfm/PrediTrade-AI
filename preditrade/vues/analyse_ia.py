@@ -48,8 +48,6 @@ def afficher():
     except Exception:
         _limite_gratuite = 2
     try:
-        _deja_faites = analyses_du_jour(st.session_state.get("user_email", ""))
-    except Exception:
         _deja_faites = 0
     if not MODE_TEST:
         st.caption(f"Version gratuite : {min(int(_deja_faites or 0), int(_limite_gratuite))}/{int(_limite_gratuite)} analyses utilisées aujourd'hui.")
