@@ -16,6 +16,7 @@ from preditrade.analyse import (
     selectionner_approche,
     selectionner_technique,
 )
+from preditrade.baleines import detecter_baleines
 from preditrade.config import ASSETS
 from preditrade.donnees_utilisateur import enregistrer_analyse
 from preditrade.interface import _usd, afficher_verdict, section_detaillee
@@ -930,6 +931,12 @@ def afficher():
                             # ============================================================
                 # 🎯 SCORE PRINCIPAL + CONFLUENCE PATTERN / MTF
                 # ============================================================
+                                # 🐋 DÉTECTION BALEINES
+                try:
+                    baleine_info = detecter_baleines(ASSETS[cat][name])
+                except Exception:
+                    baleine_info = {"score": 50, "biais": "Neutre", "pression_achat": 50, "achats": 0, "ventes": 0}
+                baleine_score = float(baleine_info.get("score", 50))
 
                 # Score technique de base
                 score_base, signal_base, conf_base = prediscore(ind)
@@ -973,21 +980,12 @@ def afficher():
                     if timeframes_analyses >= 2
                     else 50.0
                 )
-
-                # ------------------------------------------------------------
-                # ⚖️ SCORE DE CONFLUENCE
-                #
-                # 60 % indicateurs / PrediScore
-                # 20 % pattern graphique
-                # 20 % MTF
-                # ------------------------------------------------------------
-
                 score_confluence = (
-                    (float(score_base) * 0.60)
+                    (float(score_base) * 0.50)
                     + (pattern_score * 0.20)
-                    + (mtf_score * 0.20)
+                    + (mtf_score * 0.15)
+                    + (baleine_score * 0.15)
                 )
-
                 # ------------------------------------------------------------
                 # 🔄 COHÉRENCE DES DIRECTIONS
                 # ------------------------------------------------------------
