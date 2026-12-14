@@ -41,20 +41,20 @@ def afficher():
         list(ASSETS[cat].keys()),
         key="ia_asset"
     )
-    _limite_gratuite = None
+    _limite_gratuite = reglage_limite_analyses_gratuites() or 2
     if not MODE_TEST and not st.session_state.get("is_premium"):
         _limite_gratuite = reglage_int("gratuit_analyses_par_jour") 
     try:
         _deja_faites = analyses_du_jour(st.session_state.get("user_email", ""))
     except Exception:
         _deja_faites = 0
-    st.caption(f"Version gratuite : {min(_deja_faites, _limite_gratuite)}/{_limite_gratuite} analyses utilisées aujourd'hui.")
+    st.caption(f"Version gratuite : {min(_deja_faites or 0, _limite_gratuite)}/{_limite_gratuite} analyses utilisées aujourd'hui.")
 
     if st.button(
         "Lancer l'analyse",
         type="primary",
         use_container_width=True,
-        key="launch_analysis"
+        key="lancer_analysis"
     ):
         if not MODE_TEST and _limite_gratuite is not None and _deja_faites >= _limite_gratuite:
             st.warning(
