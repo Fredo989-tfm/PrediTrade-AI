@@ -24,8 +24,11 @@ from preditrade.reglages import analyses_du_jour, reglage_int
 
 
 def afficher():
-    st.title("Analyse IA Pro")
+    # MODE TEST = True -> limite 3/jour désactivée, tu peux tester illimité
+    # MODE TEST = False -> limite 3/jour + Premium réactivés
+    MODE_TEST = True
 
+    st.title("Analyse IA Pro")
     cat = st.selectbox(
         "Catégorie",
         list(ASSETS.keys()),
@@ -38,9 +41,9 @@ def afficher():
         key="ia_asset"
     )
 
-    _limite_gratuite = None
-    if not st.session_state.get("is_premium"):
-        _limite_gratuite = reglage_int("gratuit_analyses_par_jour")
+        _limite_gratuite = None
+        if not MODE_TEST and not st.session_state.get("is_premium"):
+            _limite_gratuite = reglage_int("gratuit_analyses_par_jour") 
         try:
             _deja_faites = analyses_du_jour(st.session_state.get("user_email", ""))
         except Exception:
@@ -53,12 +56,12 @@ def afficher():
         use_container_width=True,
         key="launch_analysis"
     ):
-
-        if _limite_gratuite is not None and _deja_faites >= _limite_gratuite:
+        if not MODE_TEST and _limite_gratuite is not None and _deja_faites >= _limite_gratuite:
             st.warning(
                 f"Tu as utilisé tes {_limite_gratuite} analyses gratuites du jour. "
                 "Reviens demain ou passe Premium pour des analyses illimitées."
             )
+            st.stop()
             st.stop()
 
         with st.spinner("PrediTrade AI analyse..."):
