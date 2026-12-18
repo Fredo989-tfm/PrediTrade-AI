@@ -84,7 +84,7 @@ def afficher():
                 st.error(
                     f"Impossible de récupérer les données pour {name}"
                 )
-                st.stop)
+                st.stop() 
                     
             ind = indicateurs(df)
             # ============================================================
