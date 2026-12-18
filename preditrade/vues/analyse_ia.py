@@ -60,7 +60,7 @@ def afficher():
             f"{min(_deja_faites, _limite_gratuite)}/"
             f"{_limite_gratuite} analyses utilisées aujourd'hui."
         )
-        if st.button(
+    if st.button(
         "Lancer l'analyse",
         type="primary",
         use_container_width=True,
@@ -84,7 +84,7 @@ def afficher():
                     st.error(
                         f"Impossible de récupérer les données pour {name}"
                     )
-                    st.stop()
+                    st.stop)
                     ind = indicateurs(df)
             # ============================================================
             # 📐 RECONNAISSANCE DES PATTERNS GRAPHIQUES — ÉTAPE 5
