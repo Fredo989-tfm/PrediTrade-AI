@@ -60,32 +60,33 @@ def afficher():
             f"{min(_deja_faites, _limite_gratuite)}/"
             f"{_limite_gratuite} analyses utilisées aujourd'hui."
         )
-        if st.button(
+    if st.button(
         "Lancer l'analyse",
         type="primary",
         use_container_width=True,
         key="lancer_analysis"
-        ):
-            if not MODE_TEST and _limite_gratuite is not None and _deja_faites >= _limite_gratuite:
-                st.warning(
-                    f"Tu as utilisé tes {_limite_gratuite} analyses gratuites du jour. "
-                    "Reviens demain ou passe Premium pour des analyses illimitées."
+    ):
+        if not MODE_TEST and _limite_gratuite is not None and _deja_faites >= _limite_gratuit:
+            st.warning(
+                f"Tu as utilisé tes {_limite_gratuite} analyses gratuites du jour. "
+                "Reviens demain ou passe Premium pour des analyses illimitées."
+            )
+            st.stop()
+        with st.spinner("PrediTrade AI analyse..."):
+            # ============================================================
+            # ANALYSE PRINCIPALE
+            # ============================================================
+            df = charger_donnees(
+                ASSETS[cat][name],
+                cat
+            )
+            if df.empty:
+                st.error(
+                    f"Impossible de récupérer les données pour {name}"
                 )
-                st.stop()
-            with st.spinner("PrediTrade AI analyse..."):
-                # ============================================================
-                # ANALYSE PRINCIPALE
-                # ============================================================
-                df = charger_donnees(
-                    ASSETS[cat][name],
-                    cat
-                )
-                if df.empty:
-                    st.error(
-                        f"Impossible de récupérer les données pour {name}"
-                    )
-                    st.stop)
-                    ind = indicateurs(df)
+                st.stop)
+                    
+            ind = indicateurs(df)
             # ============================================================
             # 📐 RECONNAISSANCE DES PATTERNS GRAPHIQUES — ÉTAPE 5
             # ===========================================================
@@ -103,7 +104,7 @@ def afficher():
 
                 resultats = []
 
-                if df_pattern is None or df_pattern.empty or len(df_pattern) < 60:
+                if df_pattern is None or df_pattn.empty or len(df_pattern) < 60:
                     return {
                         "patterns": [],
                         "principal": None,
@@ -115,7 +116,7 @@ def afficher():
                 # Compatibilité avec les noms de colonnes
                 cols = {
                     str(c).lower(): c
-                    for c in data.column
+                    for c in data.columns
                 }
 
                 if not all(
