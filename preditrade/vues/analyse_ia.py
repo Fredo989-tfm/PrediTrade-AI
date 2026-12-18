@@ -73,24 +73,19 @@ def afficher():
                 )
                 st.stop()
             with st.spinner("PrediTrade AI analyse..."):
-
-            # ============================================================
-            # ANALYSE PRINCIPALE
-            # ============================================================
-
-            df = charger_donnees(
-                ASSETS[cat][name],
-                cat
-            )
-
-            if df.empty:
-
-                st.error(
-                    f"Impossible de récupérer les données pour {name}"
+                # ============================================================
+                # ANALYSE PRINCIPALE
+                # ============================================================
+                df = charger_donnees(
+                    ASSETS[cat][name],
+                    cat
                 )
-                st.stop()
-
-            ind = indicateurs(df)
+                if df.empty:
+                    st.error(
+                        f"Impossible de récupérer les données pour {name}"
+                    )
+                    st.stop()
+                    ind = indicateurs(df)
             # ============================================================
             # 📐 RECONNAISSANCE DES PATTERNS GRAPHIQUES — ÉTAPE 5
             # ===========================================================
@@ -120,7 +115,7 @@ def afficher():
                 # Compatibilité avec les noms de colonnes
                 cols = {
                     str(c).lower(): c
-                    for c in data.columns
+                    for c in data.column
                 }
 
                 if not all(
