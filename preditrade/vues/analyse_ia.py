@@ -40,8 +40,7 @@ def afficher():
         list(ASSETS[cat].keys()),
         key="ia_asset"
     )
-        _limite_gratuite = 3
-
+    _limite_gratuite = 3
     try:
         _limite_gratuite = reglage_int("gratuit_analyses_par_jour")
     except Exception:
@@ -61,21 +60,19 @@ def afficher():
             f"{min(_deja_faites, _limite_gratuite)}/"
             f"{_limite_gratuite} analyses utilisées aujourd'hui."
         )
-
-    if st.button(
+        if st.button(
         "Lancer l'analyse",
         type="primary",
         use_container_width=True,
         key="lancer_analysis"
-    ):
-        if not MODE_TEST and _limite_gratuite is not None and _deja_faites >= _limite_gratuite:
-            st.warning(
-                f"Tu as utilisé tes {_limite_gratuite} analyses gratuites du jour. "
-                "Reviens demain ou passe Premium pour des analyses illimitées."
-            )
-            st.stop()
-
-        with st.spinner("PrediTrade AI analyse..."):
+        ):
+            if not MODE_TEST and _limite_gratuite is not None and _deja_faites >= _limite_gratuite:
+                st.warning(
+                    f"Tu as utilisé tes {_limite_gratuite} analyses gratuites du jour. "
+                    "Reviens demain ou passe Premium pour des analyses illimitées."
+                )
+                st.stop()
+            with st.spinner("PrediTrade AI analyse..."):
 
             # ============================================================
             # ANALYSE PRINCIPALE
@@ -96,7 +93,7 @@ def afficher():
             ind = indicateurs(df)
             # ============================================================
             # 📐 RECONNAISSANCE DES PATTERNS GRAPHIQUES — ÉTAPE 5
-            # ============================================================
+            # ===========================================================
 
             def detecter_patterns_graphiques(df_pattern):
                 """
