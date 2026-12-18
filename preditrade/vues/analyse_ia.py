@@ -72,7 +72,7 @@ def afficher():
                     "Reviens demain ou passe Premium pour des analyses illimitées."
                 )
                 st.stop()
-                with st.spinner("PrediTrade AI analyse..."):
+            with st.spinner("PrediTrade AI analyse..."):
 
             # ============================================================
             # ANALYSE PRINCIPALE
