@@ -104,7 +104,7 @@ def afficher():
 
                 resultats = []
 
-                if df_pattern is None or df_pattn.empty or len(df_pattern) < 60:
+                if df_pattern is None or df_pattern.empty or len(df_pattern) < 60:
                     return {
                         "patterns": [],
                         "principal": None,
